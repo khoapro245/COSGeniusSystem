@@ -82,15 +82,19 @@ public class SupplierReturnService : ISupplierReturnService
         decimal totalQty = request.Items.Sum(i => i.ReturnQuantity);
         decimal totalVal = request.Items.Sum(i => i.ReturnQuantity * i.UnitPrice);
 
+        int warehouseId = await ResolveWarehouseIdAsync(request.WarehouseId, ct);
+        int createdBy = await ResolveRequiredUserIdAsync(userId, 1, ct);
+        int? receiptId = await ResolveReceiptIdAsync(request.ReceiptId, ct);
+
         var newReturn = new SupplierReturn
         {
             ReturnCode = returnCode,
             SupplierName = request.SupplierName,
-            ReceiptId = request.ReceiptId,
+            ReceiptId = receiptId,
             ReceiptCode = request.ReceiptCode,
             BatchCode = request.BatchCode,
-            WarehouseId = request.WarehouseId > 0 ? request.WarehouseId : 1,
-            CreatedBy = userId > 0 ? userId : 1,
+            WarehouseId = warehouseId,
+            CreatedBy = createdBy,
             CreatedByName = request.CreatedByName ?? "Trần Văn Bình (Thủ kho)",
             CreatedDate = DateTime.Now,
             TotalReturnQuantity = totalQty,
@@ -113,9 +117,19 @@ public class SupplierReturnService : ISupplierReturnService
                 else if (DateTime.TryParse(it.ExpiryDate, out var dt)) exp = DateOnly.FromDateTime(dt);
             }
 
-            int? herbId = it.HerbId;
+            int? herbId = it.HerbId is > 0 ? it.HerbId : null;
             string? herbCode = it.HerbCode;
-            int? batchId = it.BatchId;
+            int? batchId = it.BatchId is > 0 ? it.BatchId : null;
+
+            if (herbId.HasValue && !await _context.Herbs.AnyAsync(h => h.HerbId == herbId.Value, ct))
+            {
+                herbId = null;
+            }
+
+            if (batchId.HasValue && !await _context.Batches.AnyAsync(b => b.BatchId == batchId.Value, ct))
+            {
+                batchId = null;
+            }
 
             // 1. Resolve Herb
             if ((!herbId.HasValue || string.IsNullOrWhiteSpace(herbCode)) && !string.IsNullOrWhiteSpace(it.HerbName))
@@ -189,7 +203,7 @@ public class SupplierReturnService : ISupplierReturnService
         }
 
         item.Status = "Đủ điều kiện bàn giao";
-        item.ApprovedBy = userId > 0 ? userId : 12;
+        item.ApprovedBy = await ResolveOptionalUserIdAsync(userId, 12, ct);
         item.ApprovedByName = request.ApproverName ?? "Quản Lý Phòng Khám";
         item.ApprovedDate = DateTime.Now;
         item.ApprovalNote = request.ApprovalNote ?? "Đã kiểm tra và phê duyệt xuất trả nhà cung cấp.";
@@ -246,7 +260,7 @@ public class SupplierReturnService : ISupplierReturnService
         }
 
         item.Status = "Đã xuất trả";
-        item.HandedOverBy = userId > 0 ? userId : 1;
+        item.HandedOverBy = await ResolveOptionalUserIdAsync(userId, 1, ct);
         item.HandedOverByName = request.HandedOverByName ?? "Trần Văn Bình (Thủ kho)";
         item.HandedOverDate = DateTime.Now;
         item.HandoverNote = request.HandoverNote ?? "Đã bàn giao thực tế đúng số lượng cho đại diện nhà cung cấp.";
@@ -255,10 +269,14 @@ public class SupplierReturnService : ISupplierReturnService
         // Trừ tồn kho thực tế của các lô thuốc tương ứng trong CSDL
         foreach (var d in item.SupplierReturnDetails)
         {
+            if (d.BatchId is <= 0) d.BatchId = null;
+            if (d.HerbId is <= 0) d.HerbId = null;
+
             Batch? batch = null;
-            if (d.BatchId.HasValue && d.BatchId.Value > 0)
+            if (d.BatchId.HasValue)
             {
                 batch = await _context.Batches.FindAsync(new object[] { d.BatchId.Value }, ct);
+                if (batch == null) d.BatchId = null;
             }
 
             if (batch == null)
@@ -305,6 +323,62 @@ public class SupplierReturnService : ISupplierReturnService
         await transaction.CommitAsync(ct);
 
         return MapToDto(item);
+    }
+
+    private async Task<int> ResolveWarehouseIdAsync(int requestedWarehouseId, CancellationToken ct)
+    {
+        if (requestedWarehouseId > 0)
+        {
+            if (await _context.Warehouses.AnyAsync(w => w.WarehouseId == requestedWarehouseId, ct))
+                return requestedWarehouseId;
+
+            throw new BadRequestException($"Kho có ID '{requestedWarehouseId}' không tồn tại trong hệ thống.");
+        }
+
+        var defaultWarehouseId = await _context.Warehouses
+            .OrderBy(w => w.WarehouseId == 1 ? 0 : 1)
+            .ThenBy(w => w.WarehouseId)
+            .Select(w => (int?)w.WarehouseId)
+            .FirstOrDefaultAsync(ct);
+
+        if (!defaultWarehouseId.HasValue)
+            throw new BadRequestException("Hệ thống chưa có kho hợp lệ để tạo phiếu trả nhà cung cấp.");
+
+        return defaultWarehouseId.Value;
+    }
+
+    private async Task<int?> ResolveReceiptIdAsync(int? requestedReceiptId, CancellationToken ct)
+    {
+        if (requestedReceiptId is not > 0)
+            return null;
+
+        if (await _context.GoodsReceipts.AnyAsync(g => g.ReceiptId == requestedReceiptId.Value, ct))
+            return requestedReceiptId.Value;
+
+        throw new BadRequestException($"Phiếu nhập kho có ID '{requestedReceiptId.Value}' không tồn tại trong hệ thống.");
+    }
+
+    private async Task<int> ResolveRequiredUserIdAsync(int userId, int fallbackUserId, CancellationToken ct)
+    {
+        var resolved = await ResolveOptionalUserIdAsync(userId, fallbackUserId, ct);
+        if (!resolved.HasValue)
+            throw new BadRequestException("Không tìm thấy người dùng hợp lệ trong hệ thống.");
+
+        return resolved.Value;
+    }
+
+    private async Task<int?> ResolveOptionalUserIdAsync(int userId, int fallbackUserId, CancellationToken ct)
+    {
+        if (userId > 0 && await _context.Users.AnyAsync(u => u.UserId == userId, ct))
+            return userId;
+
+        if (fallbackUserId > 0 && await _context.Users.AnyAsync(u => u.UserId == fallbackUserId, ct))
+            return fallbackUserId;
+
+        return await _context.Users
+            .OrderBy(u => u.UserId)
+            .Select(u => (int?)u.UserId)
+            .FirstOrDefaultAsync(ct);
     }
 
     private static SupplierReturnDto MapToDto(SupplierReturn r)
