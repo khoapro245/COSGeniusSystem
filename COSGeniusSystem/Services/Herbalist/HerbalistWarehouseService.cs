@@ -35,6 +35,14 @@ public sealed class HerbalistWarehouseService(ApplicationDbContext db) : IHerbal
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
         var batches = await db.Batches.Include(b => b.StorageLocation).Include(b => b.Herb).Include(b => b.Warehouse).Where(b => ids.Contains(b.BatchId)).ToDictionaryAsync(b => b.BatchId, ct);
         if (batches.Count != ids.Length || batches.Values.Any(b => b.WarehouseId != r.WarehouseId || b.StorageLocation == null || !b.StorageLocation.IsActive || b.StorageLocation.WarehouseId != r.WarehouseId || !b.Herb.IsActive || !HerbalistWorkflowRules.SupportsStockUnit(b.Herb.Unit) || !b.Warehouse.IsActive || b.ExpiryDate < today || b.Status != "Đạt chuẩn")) return Outcome(WarehouseMutationOutcome.Conflict, "A batch is invalid, expired, locked, or uses a stock unit other than g or kg.");
+        var pendingDisposal = await db.DisposalDetails.AsNoTracking()
+            .Where(d => ids.Contains(d.BatchId) && d.Disposal.Status == "Đã duyệt / Chờ hủy")
+            .GroupBy(d => d.BatchId)
+            .Select(g => new { BatchId = g.Key, Quantity = g.Sum(d => d.DisposalQuantity) })
+            .ToDictionaryAsync(x => x.BatchId, x => x.Quantity, ct);
+        if (input.Allocations.Any(a => HerbalistWorkflowRules.GramsToStock(a.QuantityGrams, batches[a.BatchId].Herb.Unit)
+                > Math.Max(0m, batches[a.BatchId].CurrentQuantity - pendingDisposal.GetValueOrDefault(a.BatchId))))
+            return Outcome(WarehouseMutationOutcome.Conflict, "Số lượng lô không đủ sau khi trừ lượng đã duyệt chờ tiêu hủy. Vui lòng tải lại.");
         if (await db.HerbRequisitionDetails.AnyAsync(d => d.RequestId == id && d.UnitSnapshot != "g", ct)) return Outcome(WarehouseMutationOutcome.Unprocessable, "The legacy requisition contains unreconciled units; required quantities cannot be converted automatically.");
         var demand = await db.HerbRequisitionDetails.Where(d=>d.RequestId==id).GroupBy(d=>d.HerbId).Select(g=>new {HerbId=g.Key,Quantity=g.Sum(d=>d.RequestedQuantity)}).ToDictionaryAsync(x=>x.HerbId,x=>x.Quantity,ct);
         var supplied = input.Allocations.GroupBy(a => batches[a.BatchId].HerbId).ToDictionary(g => g.Key, g => g.Sum(a => a.QuantityGrams));

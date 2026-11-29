@@ -23,21 +23,26 @@ public static class HerbStockHelper
         var physicalStock = await db.Batches.AsNoTracking()
             .Where(b => ids.Contains(b.HerbId)
                      && b.CurrentQuantity > 0
+                     && (b.Herb.Unit == "kg" || b.Herb.Unit == "g")
                      && (b.Status == "Đạt chuẩn" || b.Status == "Active" || b.Status == "ACTIVE" || string.IsNullOrEmpty(b.Status))
                      && (b.ExpiryDate >= today || b.ExpiryDate == default))
             .GroupBy(b => b.HerbId)
-            .Select(g => new { HerbId = g.Key, Total = g.Sum(b => b.CurrentQuantity) })
+            .Select(g => new { HerbId = g.Key, Total = g.Sum(b => b.Herb.Unit == "kg" ? b.CurrentQuantity * 1000m : b.CurrentQuantity) })
+            .ToDictionaryAsync(x => x.HerbId, x => x.Total, ct);
+
+        // Trừ lượng trên mọi lô thuộc phiếu đã duyệt và đang chờ hủy.
+        var pendingDisposal = await db.DisposalDetails.AsNoTracking()
+            .Where(d => ids.Contains(d.Batch.HerbId)
+                     && d.Disposal.Status == "Đã duyệt / Chờ hủy")
+            .GroupBy(d => d.Batch.HerbId)
+            .Select(g => new { HerbId = g.Key, Total = g.Sum(d => d.Batch.Herb.Unit == "kg" ? d.DisposalQuantity * 1000m : d.DisposalQuantity) })
             .ToDictionaryAsync(x => x.HerbId, x => x.Total, ct);
 
         // 2. Lượng giữ chỗ (Reserved Stock):
-        // Tổng lượng thuốc đã kê trong các đơn đang ở trạng thái đã gửi/chờ xử lý (SENT hoặc PENDING)
-        // nhưng chưa xuất kho thực tế (chưa DISPENSED và không có MedicineDispense completed) và không bị CANCELLED.
+        // Tổng lượng thuốc trong các đơn ở trạng thái SENT hoặc PENDING.
         var reservedStock = await db.HerbalPrescriptionDetails.AsNoTracking()
             .Where(d => ids.Contains(d.HerbId)
                      && (d.Prescription.Status == "SENT" || d.Prescription.Status == "PENDING")
-                     && d.Prescription.Status != "DISPENSED"
-                     && d.Prescription.Status != "CANCELLED"
-                     && (d.Prescription.MedicineDispense == null || d.Prescription.MedicineDispense.Status != "COMPLETED")
                      && (excludePrescriptionId == null || d.PrescriptionId != excludePrescriptionId.Value)
                      && d.DosagePerDose > 0
                      && d.Prescription.TotalDoses > 0)
@@ -50,7 +55,7 @@ public static class HerbStockHelper
         {
             var phys = physicalStock.GetValueOrDefault(id, 0m);
             var res = reservedStock.GetValueOrDefault(id, 0m);
-            var avail = Math.Max(0m, phys - res);
+            var avail = Math.Max(0m, phys - res - pendingDisposal.GetValueOrDefault(id, 0m));
             result[id] = new HerbStockInfo(phys, res, avail);
         }
         return result;
