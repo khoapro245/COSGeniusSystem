@@ -62,20 +62,15 @@ public class AuditService : IAuditService
         return audit == null ? null : MapToDto(audit);
     }
 
-    public async Task<InventoryAuditDto> CreateAuditAsync(CreateAuditRequest request, int currentUserId = 0, CancellationToken ct = default)
+    private async Task<int> ResolveAuditorIdAsync(CreateAuditRequest request, int currentUserId, CancellationToken ct)
     {
-        await EnsureSeedAuditsAsync(ct);
-
-        // Determine Auditor
         int auditorId = 0;
 
-        // 1. If warehouse staff is creating a proposal, default to current authenticated user
         if (request.InitialStatus == "Đề xuất" && currentUserId > 0)
         {
             auditorId = currentUserId;
         }
 
-        // 2. Check if explicitly requested and exists in DB
         if (auditorId == 0 && request.AuditedBy.HasValue && request.AuditedBy.Value > 0)
         {
             if (await _context.Users.AnyAsync(u => u.UserId == request.AuditedBy.Value, ct))
@@ -84,7 +79,6 @@ public class AuditService : IAuditService
             }
         }
 
-        // 3. Try to match by auditorName (FullName or Username)
         if (auditorId == 0 && !string.IsNullOrWhiteSpace(request.AuditorName))
         {
             var cleanName = request.AuditorName.Trim().ToLower();
@@ -96,13 +90,11 @@ public class AuditService : IAuditService
             }
         }
 
-        // 4. Use current authenticated user if available
         if (auditorId == 0 && currentUserId > 0)
         {
             auditorId = currentUserId;
         }
 
-        // 5. Fallback: find any INVENTORY_STAFF user
         if (auditorId == 0)
         {
             var staffUser = await _context.Users
@@ -112,14 +104,107 @@ public class AuditService : IAuditService
             if (staffUser != null) auditorId = staffUser.UserId;
         }
 
-        // 6. Ultimate fallback
         if (auditorId == 0)
         {
             var fallbackUser = await _context.Users.FirstOrDefaultAsync(ct);
             if (fallbackUser != null) auditorId = fallbackUser.UserId;
         }
 
-        // Determine Warehouse
+        return auditorId;
+    }
+
+    private async Task ValidateAuditScopeConflictAsync(int warehouseId, string scopeStr, List<int>? batchIds, int? excludeAuditId, CancellationToken ct)
+    {
+        var activeAudits = await _context.InventoryAudits
+            .Include(a => a.AuditDetails)
+                .ThenInclude(d => d.Batch)
+                    .ThenInclude(b => b.Herb)
+            .Where(a => a.WarehouseId == warehouseId &&
+                        (!excludeAuditId.HasValue || a.AuditId != excludeAuditId.Value) &&
+                        a.Status != "Đã duyệt" && a.Status != "Đã duyệt điều chỉnh" && a.Status != "Đã hủy" && a.Status != "Hủy")
+            .ToListAsync(ct);
+
+        bool isFullScope = scopeStr.Equals("Toàn kho", StringComparison.OrdinalIgnoreCase) ||
+                           scopeStr.Equals("Toàn bộ", StringComparison.OrdinalIgnoreCase);
+
+        if (isFullScope && activeAudits.Count > 0)
+        {
+            var firstActive = activeAudits[0];
+            throw new BadRequestException($"Hiện đang có đợt kiểm kê {firstActive.AuditCode} chưa hoàn tất ({firstActive.Status}), không thể bắt đầu đợt kiểm kê toàn kho mới.");
+        }
+
+        if (!isFullScope)
+        {
+            var activeFullScreenAudit = activeAudits.FirstOrDefault(a =>
+                (a.Note != null && (a.Note.Contains("[Phạm vi: Toàn kho]") || a.Note.Contains("[Phạm vi: Toàn bộ]"))) ||
+                a.AuditDetails.Count >= 10);
+            if (activeFullScreenAudit != null)
+            {
+                throw new BadRequestException($"Hiện đang có đợt kiểm kê toàn kho {activeFullScreenAudit.AuditCode} chưa hoàn tất, không thể bắt đầu đợt kiểm kê theo vị mới.");
+            }
+
+            if (batchIds != null && batchIds.Count > 0)
+            {
+                var requestedBatches = await _context.Batches
+                    .Include(b => b.Herb)
+                    .Where(b => batchIds.Contains(b.BatchId))
+                    .ToListAsync(ct);
+                var requestedHerbIds = requestedBatches.Select(b => b.HerbId).Distinct().ToHashSet();
+
+                foreach (var activeAudit in activeAudits)
+                {
+                    var conflictDetail = activeAudit.AuditDetails.FirstOrDefault(d =>
+                        (d.Batch != null && requestedHerbIds.Contains(d.Batch.HerbId)) ||
+                        batchIds.Contains(d.BatchId));
+                    if (conflictDetail != null)
+                    {
+                        var conflictHerbName = conflictDetail.Batch?.Herb?.CommonName ?? "Dược liệu";
+                        throw new BadRequestException($"Vị thuốc {conflictHerbName} đang nằm trong đợt kiểm kê {activeAudit.AuditCode} chưa hoàn tất.");
+                    }
+                }
+            }
+        }
+    }
+
+    private async Task AddAuditDetailsAsync(int auditId, int warehouseId, List<int>? batchIds, CancellationToken ct)
+    {
+        var batchesQuery = _context.Batches
+            .Include(b => b.Herb)
+            .Where(b => b.WarehouseId == warehouseId);
+
+        if (batchIds != null && batchIds.Count > 0)
+        {
+            batchesQuery = batchesQuery.Where(b => batchIds.Contains(b.BatchId));
+        }
+
+        var batches = await batchesQuery.ToListAsync(ct);
+
+        if (batches.Count == 0 && (batchIds == null || batchIds.Count == 0))
+        {
+            batches = await _context.Batches
+                .Include(b => b.Herb)
+                .ToListAsync(ct);
+        }
+
+        foreach (var batch in batches)
+        {
+            _context.AuditDetails.Add(new AuditDetail
+            {
+                AuditId = auditId,
+                BatchId = batch.BatchId,
+                SystemQuantity = batch.CurrentQuantity,
+                ActualQuantity = batch.CurrentQuantity,
+                Reason = null
+            });
+        }
+    }
+
+    public async Task<InventoryAuditDto> CreateAuditAsync(CreateAuditRequest request, int currentUserId = 0, CancellationToken ct = default)
+    {
+        await EnsureSeedAuditsAsync(ct);
+
+        int auditorId = await ResolveAuditorIdAsync(request, currentUserId, ct);
+
         int warehouseId = request.WarehouseId;
         var warehouse = await _context.Warehouses.FirstOrDefaultAsync(w => w.WarehouseId == warehouseId, ct)
             ?? await _context.Warehouses.FirstOrDefaultAsync(ct);
@@ -128,7 +213,6 @@ public class AuditService : IAuditService
             throw new BadRequestException("Herbal warehouse was not found.");
         }
 
-        // Generate next AuditCode: KK00009...
         var existingCodes = await _context.InventoryAudits
             .Select(a => a.AuditCode)
             .ToListAsync(ct);
@@ -159,59 +243,7 @@ public class AuditService : IAuditService
         string baseNote = request.Note ?? (initialStatus == "Đề xuất" ? "Đề xuất kiểm kê do Nhân viên kho tạo" : "Lịch kiểm kê do Quản lý khởi tạo");
         string finalNote = baseNote.Contains("[Phạm vi:") ? baseNote : $"[Phạm vi: {scopeStr}] {baseNote}".Trim();
 
-        // --- QUY TẮC KIỂM TRA ĐỢT KIỂM KÊ TRÙNG LẶP / CHƯA HOÀN TẤT ---
-        var activeAudits = await _context.InventoryAudits
-            .Include(a => a.AuditDetails)
-                .ThenInclude(d => d.Batch)
-                    .ThenInclude(b => b.Herb)
-            .Where(a => a.WarehouseId == warehouse.WarehouseId &&
-                        a.Status != "Đã duyệt" && a.Status != "Đã duyệt điều chỉnh" && a.Status != "Đã hủy" && a.Status != "Hủy")
-            .ToListAsync(ct);
-
-        bool isFullScope = scopeStr.Equals("Toàn kho", StringComparison.OrdinalIgnoreCase) ||
-                           scopeStr.Equals("Toàn bộ", StringComparison.OrdinalIgnoreCase);
-
-        // Quy tắc 1: Nếu tạo đợt kiểm kê Toàn kho mà đang có bất kỳ đợt kiểm kê nào chưa hoàn tất
-        if (isFullScope && activeAudits.Count > 0)
-        {
-            var firstActive = activeAudits[0];
-            throw new BadRequestException($"Hiện đang có đợt kiểm kê {firstActive.AuditCode} chưa hoàn tất ({firstActive.Status}), không thể bắt đầu đợt kiểm kê toàn kho mới.");
-        }
-
-        // Quy tắc 2: Nếu tạo đợt kiểm kê Theo vị
-        if (!isFullScope)
-        {
-            // Kiểm tra xem có đợt kiểm kê Toàn kho nào chưa hoàn tất không
-            var activeFullScreenAudit = activeAudits.FirstOrDefault(a =>
-                (a.Note != null && (a.Note.Contains("[Phạm vi: Toàn kho]") || a.Note.Contains("[Phạm vi: Toàn bộ]"))) ||
-                a.AuditDetails.Count >= 10);
-            if (activeFullScreenAudit != null)
-            {
-                throw new BadRequestException($"Hiện đang có đợt kiểm kê toàn kho {activeFullScreenAudit.AuditCode} chưa hoàn tất, không thể bắt đầu đợt kiểm kê theo vị mới.");
-            }
-
-            // Kiểm tra trùng vị thuốc với các đợt kiểm kê khác đang diễn ra
-            if (request.BatchIds != null && request.BatchIds.Count > 0)
-            {
-                var requestedBatches = await _context.Batches
-                    .Include(b => b.Herb)
-                    .Where(b => request.BatchIds.Contains(b.BatchId))
-                    .ToListAsync(ct);
-                var requestedHerbIds = requestedBatches.Select(b => b.HerbId).Distinct().ToHashSet();
-
-                foreach (var activeAudit in activeAudits)
-                {
-                    var conflictDetail = activeAudit.AuditDetails.FirstOrDefault(d =>
-                        (d.Batch != null && requestedHerbIds.Contains(d.Batch.HerbId)) ||
-                        request.BatchIds.Contains(d.BatchId));
-                    if (conflictDetail != null)
-                    {
-                        var conflictHerbName = conflictDetail.Batch?.Herb?.CommonName ?? "Dược liệu";
-                        throw new BadRequestException($"Vị thuốc {conflictHerbName} đang nằm trong đợt kiểm kê {activeAudit.AuditCode} chưa hoàn tất.");
-                    }
-                }
-            }
-        }
+        await ValidateAuditScopeConflictAsync(warehouse.WarehouseId, scopeStr, request.BatchIds, null, ct);
 
         var audit = new InventoryAudit
         {
@@ -226,41 +258,69 @@ public class AuditService : IAuditService
         _context.InventoryAudits.Add(audit);
         await _context.SaveChangesAsync(ct);
 
-        // Fetch batches to snapshot
-        var batchesQuery = _context.Batches
-            .Include(b => b.Herb)
-            .Where(b => b.WarehouseId == warehouse.WarehouseId);
-
-        if (request.BatchIds != null && request.BatchIds.Count > 0)
-        {
-            batchesQuery = batchesQuery.Where(b => request.BatchIds.Contains(b.BatchId));
-        }
-
-        var batches = await batchesQuery.ToListAsync(ct);
-
-        if (batches.Count == 0 && (request.BatchIds == null || request.BatchIds.Count == 0))
-        {
-            batches = await _context.Batches
-                .Include(b => b.Herb)
-                .ToListAsync(ct);
-        }
-
-        foreach (var batch in batches)
-        {
-            var detail = new AuditDetail
-            {
-                AuditId = audit.AuditId,
-                BatchId = batch.BatchId,
-                SystemQuantity = batch.CurrentQuantity,
-                ActualQuantity = batch.CurrentQuantity,
-                Reason = null
-            };
-            _context.AuditDetails.Add(detail);
-        }
-
+        await AddAuditDetailsAsync(audit.AuditId, warehouse.WarehouseId, request.BatchIds, ct);
         await _context.SaveChangesAsync(ct);
 
         return (await GetAuditByIdOrCodeAsync(audit.AuditCode, ct))!;
+    }
+
+    public async Task<InventoryAuditDto> UpdateAuditAsync(string idOrCode, CreateAuditRequest request, int currentUserId = 0, CancellationToken ct = default)
+    {
+        var audit = await FindAuditEntityAsync(idOrCode, ct);
+        if (audit == null)
+            throw new NotFoundException($"Inventory audit {idOrCode} was not found.");
+
+        if (audit.Status != "Chờ kiểm kê" && audit.Status != "Đề xuất")
+            throw new BadRequestException($"Chỉ có thể chỉnh sửa phiếu kiểm kê ở trạng thái Chờ kiểm kê hoặc Đề xuất (hiện tại: {audit.Status}).");
+
+        var warehouse = await _context.Warehouses.FirstOrDefaultAsync(w => w.WarehouseId == request.WarehouseId, ct)
+            ?? await _context.Warehouses.FirstOrDefaultAsync(w => w.WarehouseId == audit.WarehouseId, ct);
+        if (warehouse == null)
+            throw new BadRequestException("Herbal warehouse was not found.");
+
+        int auditorId = await ResolveAuditorIdAsync(request, currentUserId, ct);
+        string scopeStr = string.IsNullOrWhiteSpace(request.Scope) ? "Toàn kho" : request.Scope.Trim();
+
+        await ValidateAuditScopeConflictAsync(warehouse.WarehouseId, scopeStr, request.BatchIds, audit.AuditId, ct);
+
+        if (request.ScheduledDate.HasValue)
+        {
+            var dt = request.ScheduledDate.Value;
+            audit.AuditDate = dt.TimeOfDay == TimeSpan.Zero ? dt.Date.Add(audit.AuditDate.TimeOfDay) : dt;
+        }
+
+        string baseNote = request.Note ?? "Lịch kiểm kê do Quản lý khởi tạo";
+        audit.WarehouseId = warehouse.WarehouseId;
+        audit.AuditedBy = auditorId;
+        audit.Note = baseNote.Contains("[Phạm vi:") ? baseNote : $"[Phạm vi: {scopeStr}] {baseNote}".Trim();
+
+        if (audit.AuditDetails.Count > 0)
+        {
+            _context.AuditDetails.RemoveRange(audit.AuditDetails);
+        }
+
+        await AddAuditDetailsAsync(audit.AuditId, warehouse.WarehouseId, request.BatchIds, ct);
+        await _context.SaveChangesAsync(ct);
+
+        return (await GetAuditByIdOrCodeAsync(audit.AuditCode, ct))!;
+    }
+
+    public async Task DeleteAuditAsync(string idOrCode, CancellationToken ct = default)
+    {
+        var audit = await FindAuditEntityAsync(idOrCode, ct);
+        if (audit == null)
+            throw new NotFoundException($"Inventory audit {idOrCode} was not found.");
+
+        if (audit.Status != "Chờ kiểm kê" && audit.Status != "Đề xuất" && audit.Status != "Đã hủy" && audit.Status != "Hủy")
+            throw new BadRequestException($"Chỉ có thể xóa phiếu kiểm kê ở trạng thái Chờ kiểm kê, Đề xuất hoặc Đã hủy (hiện tại: {audit.Status}).");
+
+        if (audit.AuditDetails.Count > 0)
+        {
+            _context.AuditDetails.RemoveRange(audit.AuditDetails);
+        }
+
+        _context.InventoryAudits.Remove(audit);
+        await _context.SaveChangesAsync(ct);
     }
 
     public async Task<InventoryAuditDto> UpdateAuditStatusAsync(string idOrCode, string newStatus, string? note = null, CancellationToken ct = default)
@@ -344,22 +404,24 @@ public class AuditService : IAuditService
             return MapToDto(audit);
         }
 
-        // Synchronize actual stock with Batch.CurrentQuantity
+        // Subtract any already-completed disposals linked to this audit so we don't overwrite the disposal deduction
+        var completedDisposalByBatch = await _context.DisposalDetails
+            .Include(dd => dd.Disposal)
+            .Where(dd => (dd.Disposal.Status == "Hoàn thành" || dd.Disposal.Status == "Đã tiêu hủy") &&
+                         dd.Disposal.Reason != null &&
+                         dd.Disposal.Reason.Contains(audit.AuditCode))
+            .GroupBy(dd => dd.BatchId)
+            .Select(g => new { BatchId = g.Key, Qty = g.Sum(x => x.DisposalQuantity) })
+            .ToDictionaryAsync(x => x.BatchId, x => x.Qty, ct);
+
+        // Synchronize physical stock with Batch.CurrentQuantity
         foreach (var detail in audit.AuditDetails)
         {
             var batch = await _context.Batches.FirstOrDefaultAsync(b => b.BatchId == detail.BatchId, ct);
             if (batch != null)
             {
-                decimal usable = detail.ActualQuantity;
-                if (!string.IsNullOrWhiteSpace(detail.Reason) && detail.Reason.Contains("[Tiêu hủy:"))
-                {
-                    var match = System.Text.RegularExpressions.Regex.Match(detail.Reason, @"\[Tiêu hủy:\s*([\d\.]+)\s*(?:kg|g)?\]");
-                    if (match.Success && decimal.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out decimal destroyVal))
-                    {
-                        usable = Math.Max(0, detail.ActualQuantity - destroyVal);
-                    }
-                }
-                batch.CurrentQuantity = usable;
+                var disposedQty = completedDisposalByBatch.TryGetValue(detail.BatchId, out var dq) ? dq : 0m;
+                batch.CurrentQuantity = Math.Max(0m, detail.ActualQuantity - disposedQty);
             }
         }
 

@@ -65,6 +65,37 @@ public class AuditsController : BaseApiController
     }
 
     /// <summary>
+    /// Cập nhật thông tin lịch kiểm kê (chỉ áp dụng khi phiếu ở trạng thái Chờ kiểm kê hoặc Đề xuất).
+    /// PUT /api/v1/audits/{idOrCode}
+    /// </summary>
+    [HttpPut("{idOrCode}")]
+    [AllowAnonymous]
+    public async Task<ActionResult<ApiResponseModel<InventoryAuditDto>>> UpdateAudit(string idOrCode, [FromBody] CreateAuditRequest request, CancellationToken ct = default)
+    {
+        int tokenUserId = 0;
+        var claim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (int.TryParse(claim, out int uid))
+        {
+            tokenUserId = uid;
+        }
+
+        var result = await _auditService.UpdateAuditAsync(idOrCode, request, tokenUserId, ct);
+        return SuccessResponse(new SystemMessage(200, "Đã cập nhật lịch kiểm kê thành công.", true), result);
+    }
+
+    /// <summary>
+    /// Xóa phiếu kiểm kê (chỉ áp dụng khi phiếu ở trạng thái Chờ kiểm kê, Đề xuất hoặc Đã hủy).
+    /// DELETE /api/v1/audits/{idOrCode}
+    /// </summary>
+    [HttpDelete("{idOrCode}")]
+    [AllowAnonymous]
+    public async Task<ActionResult<ApiResponseModel<object>>> DeleteAudit(string idOrCode, CancellationToken ct = default)
+    {
+        await _auditService.DeleteAuditAsync(idOrCode, ct);
+        return SuccessResponse<object>(new SystemMessage(200, "Đã xóa phiếu kiểm kê thành công.", true), new { deleted = true });
+    }
+
+    /// <summary>
     /// API-AUDIT-06: Cập nhật trạng thái phiếu kiểm kê (Duyệt lịch, Bắt đầu kiểm kê...).
     /// PUT /api/v1/audits/{idOrCode}/status
     /// </summary>

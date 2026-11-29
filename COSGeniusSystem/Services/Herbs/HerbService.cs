@@ -181,6 +181,132 @@ public class HerbService : IHerbService
         return (ToResponseDto(entity), null);
     }
 
+    private sealed record BatchInventoryTracking(
+        Dictionary<int, (decimal ActualQuantity, string Status, string? Reason)> LatestAuditMap,
+        Dictionary<int, decimal> CompletedDisposals,
+        Dictionary<int, decimal> PendingDisposals
+    );
+
+    private async Task<BatchInventoryTracking> BuildBatchInventoryTrackingAsync(int? herbId, CancellationToken ct)
+    {
+        var completedCountStatuses = new[]
+        {
+            "Chờ duyệt",
+            "Chờ quản lý duyệt",
+            "Chờ điều chỉnh tồn",
+            "Đã xác nhận kết quả đếm",
+            "Đã duyệt"
+        };
+
+        var auditQuery = _context.AuditDetails
+            .AsNoTracking()
+            .Include(ad => ad.Audit)
+            .Where(ad => completedCountStatuses.Contains(ad.Audit.Status));
+
+        if (herbId.HasValue)
+        {
+            auditQuery = auditQuery.Where(ad => ad.Batch.HerbId == herbId.Value);
+        }
+
+        var auditedBatches = await auditQuery
+            .GroupBy(ad => ad.BatchId)
+            .Select(g => new
+            {
+                BatchId = g.Key,
+                LatestAuditCode = g.OrderByDescending(x => x.AuditId).First().Audit.AuditCode,
+                LatestAuditDate = g.OrderByDescending(x => x.AuditId).First().Audit.AuditDate,
+                LatestStatus = g.OrderByDescending(x => x.AuditId).First().Audit.Status,
+                ActualQuantity = g.OrderByDescending(x => x.AuditId).First().ActualQuantity,
+                LatestReason = g.OrderByDescending(x => x.AuditId).First().Reason
+            })
+            .ToListAsync(ct);
+
+        var auditDateMap = auditedBatches.ToDictionary(x => x.BatchId, x => x.LatestAuditDate);
+        var auditCodeMap = auditedBatches.ToDictionary(x => x.BatchId, x => x.LatestAuditCode);
+        var latestAuditMap = auditedBatches.ToDictionary(
+            x => x.BatchId,
+            x => (x.ActualQuantity, x.LatestStatus, x.LatestReason)
+        );
+
+        var completedDisposalsList = await _context.DisposalDetails
+            .Include(dd => dd.Disposal)
+            .Where(dd => dd.Disposal.Status == "Hoàn thành" || dd.Disposal.Status == "Đã tiêu hủy")
+            .Select(dd => new { dd.BatchId, dd.DisposalQuantity, dd.Disposal.DisposalDate, dd.Disposal.Reason })
+            .ToListAsync(ct);
+
+        var completedDisposals = completedDisposalsList
+            .Where(dd =>
+            {
+                if (!auditDateMap.TryGetValue(dd.BatchId, out var aDate))
+                    return true;
+
+                if (auditCodeMap.TryGetValue(dd.BatchId, out var aCode) && !string.IsNullOrEmpty(aCode) && dd.Reason != null)
+                {
+                    if (dd.Reason.Contains(aCode, StringComparison.OrdinalIgnoreCase))
+                        return true;
+
+                    // Disposal belongs to a different audit code -> do not subtract from the latest audit
+                    if (System.Text.RegularExpressions.Regex.IsMatch(dd.Reason, @"KK\d+", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        return false;
+                }
+
+                var localAuditDate = aDate.Kind == DateTimeKind.Utc ? aDate.ToLocalTime() : aDate;
+                return dd.DisposalDate >= localAuditDate.AddMinutes(-5);
+            })
+            .GroupBy(dd => dd.BatchId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.DisposalQuantity));
+
+        var pendingQuery = _context.DisposalDetails
+            .Include(dd => dd.Disposal)
+            .Where(dd => dd.Disposal.Status == "Chờ quản lý duyệt" || dd.Disposal.Status == "Đã duyệt / Chờ hủy" || dd.Disposal.Status == "Đã duyệt");
+
+        if (herbId.HasValue)
+        {
+            pendingQuery = pendingQuery.Where(dd => dd.Batch.HerbId == herbId.Value);
+        }
+
+        var pendingDisposals = await pendingQuery
+            .GroupBy(dd => dd.BatchId)
+            .Select(g => new { BatchId = g.Key, Quantity = g.Sum(x => x.DisposalQuantity) })
+            .ToDictionaryAsync(g => g.BatchId, g => g.Quantity, ct);
+
+        return new BatchInventoryTracking(latestAuditMap, completedDisposals, pendingDisposals);
+    }
+
+    private static (decimal ActualQty, decimal UsableQty, decimal DestroyQty) ComputeBatchQuantities(
+        int batchId,
+        decimal batchCurrentQuantity,
+        BatchInventoryTracking tracking)
+    {
+        var compQty = tracking.CompletedDisposals.TryGetValue(batchId, out var cQty) ? cQty : 0m;
+        var directPendingDestr = tracking.PendingDisposals.TryGetValue(batchId, out var pQty) ? pQty : 0m;
+
+        decimal rawDestrQty = 0m;
+        decimal actualQty = batchCurrentQuantity;
+
+        if (tracking.LatestAuditMap.TryGetValue(batchId, out var auditInfo))
+        {
+            if (!string.IsNullOrEmpty(auditInfo.Reason))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(auditInfo.Reason, @"\[Tiêu hủy:\s*([\d\.]+)\s*(?:kg|g)?\]");
+                if (match.Success && decimal.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var parsedQty))
+                {
+                    rawDestrQty = parsedQty;
+                }
+            }
+
+            if (auditInfo.Status != "Đã duyệt")
+            {
+                actualQty = Math.Max(0m, auditInfo.ActualQuantity - compQty);
+            }
+        }
+
+        var auditPendingDestr = Math.Max(0m, rawDestrQty - compQty);
+        var destrQty = Math.Max(auditPendingDestr, directPendingDestr);
+        var usableQty = Math.Max(0m, actualQty - destrQty);
+        return (actualQty, usableQty, destrQty);
+    }
+
     // ─── API-TU-05 ────────────────────────────────────────────────────────────
     public async Task<HerbBatchesResponseDto?> GetHerbBatchesAsync(int herbId)
     {
@@ -200,77 +326,11 @@ public class HerbService : IHerbService
             .ThenBy(b => b.ImportDate)    // FIFO trong cùng ngày hết hạn
             .ToListAsync();
 
-        var auditedBatches = await _context.AuditDetails
-            .AsNoTracking()
-            .Include(ad => ad.Audit)
-            .Where(ad => ad.Audit.Status == "Đã duyệt" && ad.Batch.HerbId == herbId)
-            .GroupBy(ad => ad.BatchId)
-            .Select(g => new
-            {
-                BatchId = g.Key,
-                LatestAuditId = g.OrderByDescending(x => x.AuditId).First().Audit.AuditId,
-                LatestAuditCode = g.OrderByDescending(x => x.AuditId).First().Audit.AuditCode,
-                LatestAuditDate = g.OrderByDescending(x => x.AuditId).First().Audit.AuditDate,
-                SystemQuantity = g.OrderByDescending(x => x.AuditId).First().SystemQuantity,
-                LatestReason = g.OrderByDescending(x => x.AuditId).First().Reason
-            })
-            .ToListAsync();
-
-        var batchSysMap = auditedBatches.ToDictionary(x => x.BatchId, x => x.SystemQuantity);
-        var auditDateMap = auditedBatches.ToDictionary(x => x.BatchId, x => x.LatestAuditDate);
-        var auditCodeMap = auditedBatches.ToDictionary(x => x.BatchId, x => x.LatestAuditCode);
-        var batchDestroyMap = new Dictionary<int, decimal>();
-        foreach (var item in auditedBatches)
-        {
-            if (!string.IsNullOrEmpty(item.LatestReason))
-            {
-                var match = System.Text.RegularExpressions.Regex.Match(item.LatestReason, @"\[Tiêu hủy:\s*([\d\.]+)\s*(?:kg|g)?\]");
-                if (match.Success && decimal.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty))
-                {
-                    batchDestroyMap[item.BatchId] = qty;
-                }
-            }
-        }
-
-        var completedDisposalsList = await _context.DisposalDetails
-            .Include(dd => dd.Disposal)
-            .Where(dd => dd.Disposal.Status == "Hoàn thành" || dd.Disposal.Status == "Đã tiêu hủy")
-            .Select(dd => new { dd.BatchId, dd.DisposalQuantity, dd.Disposal.DisposalDate, dd.Disposal.Reason })
-            .ToListAsync();
-
-        var completedDisposals = completedDisposalsList
-            .Where(dd =>
-            {
-                if (!auditDateMap.TryGetValue(dd.BatchId, out var aDate))
-                    return true;
-
-                if (auditCodeMap.TryGetValue(dd.BatchId, out var aCode) && !string.IsNullOrEmpty(aCode)
-                    && dd.Reason != null && dd.Reason.Contains(aCode, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                return aDate > DateTime.Now || dd.DisposalDate >= aDate.AddMinutes(-5);
-            })
-            .GroupBy(dd => dd.BatchId)
-            .ToDictionary(g => g.Key, g => g.Sum(x => x.DisposalQuantity));
-
-        var pendingDisposals = await _context.DisposalDetails
-            .Include(dd => dd.Disposal)
-            .Where(dd => (dd.Disposal.Status == "Chờ quản lý duyệt" || dd.Disposal.Status == "Đã duyệt / Chờ hủy" || dd.Disposal.Status == "Đã duyệt")
-                      && dd.Batch.HerbId == herbId)
-            .GroupBy(dd => dd.BatchId)
-            .Select(g => new { BatchId = g.Key, Quantity = g.Sum(x => x.DisposalQuantity) })
-            .ToDictionaryAsync(g => g.BatchId, g => g.Quantity);
+        var tracking = await BuildBatchInventoryTrackingAsync(herbId, CancellationToken.None);
 
         var batches = batchEntities.Select(b =>
         {
-            var rawDestrQty = batchDestroyMap.TryGetValue(b.BatchId, out var dQty) ? dQty : 0m;
-            var compQty = completedDisposals.TryGetValue(b.BatchId, out var cQty) ? cQty : 0m;
-            var auditPendingDestr = Math.Max(0m, rawDestrQty - compQty);
-            var directPendingDestr = pendingDisposals.TryGetValue(b.BatchId, out var pQty) ? pQty : 0m;
-            var destrQty = Math.Max(auditPendingDestr, directPendingDestr);
-            var usableQty = Math.Max(0m, b.CurrentQuantity - destrQty);
+            var (actualQty, usableQty, destrQty) = ComputeBatchQuantities(b.BatchId, b.CurrentQuantity, tracking);
             return new BatchResponseDto
             {
                 BatchId = b.BatchId,
@@ -280,7 +340,7 @@ public class HerbService : IHerbService
                 ImportDate = b.ImportDate,
                 ExpiryDate = b.ExpiryDate,
                 OriginalQuantity = b.OriginalQuantity,
-                CurrentQuantity = b.CurrentQuantity,
+                CurrentQuantity = actualQty,
                 SystemQuantity = b.CurrentQuantity,
                 UsableQuantity = usableQty,
                 DestroyQuantity = destrQty,
@@ -338,67 +398,7 @@ public class HerbService : IHerbService
             .OrderBy(h => h.CommonName)
             .ToListAsync(ct);
 
-        // Lấy số tồn sổ sách hệ thống ban đầu và thông tin tiêu hủy của các lô đã kiểm kê
-        var auditedBatches = await _context.AuditDetails
-            .AsNoTracking()
-            .Include(ad => ad.Audit)
-            .Where(ad => ad.Audit.Status == "Đã duyệt")
-            .GroupBy(ad => ad.BatchId)
-            .Select(g => new
-            {
-                BatchId = g.Key,
-                LatestAuditId = g.OrderByDescending(x => x.AuditId).First().Audit.AuditId,
-                LatestAuditCode = g.OrderByDescending(x => x.AuditId).First().Audit.AuditCode,
-                LatestAuditDate = g.OrderByDescending(x => x.AuditId).First().Audit.AuditDate,
-                SystemQuantity = g.OrderByDescending(x => x.AuditId).First().SystemQuantity,
-                LatestReason = g.OrderByDescending(x => x.AuditId).First().Reason
-            })
-            .ToListAsync(ct);
-
-        var batchSysMap = auditedBatches.ToDictionary(x => x.BatchId, x => x.SystemQuantity);
-        var auditDateMap = auditedBatches.ToDictionary(x => x.BatchId, x => x.LatestAuditDate);
-        var auditCodeMap = auditedBatches.ToDictionary(x => x.BatchId, x => x.LatestAuditCode);
-        var batchDestroyMap = new Dictionary<int, decimal>();
-        foreach (var item in auditedBatches)
-        {
-            if (!string.IsNullOrEmpty(item.LatestReason))
-            {
-                var match = System.Text.RegularExpressions.Regex.Match(item.LatestReason, @"\[Tiêu hủy:\s*([\d\.]+)\s*(?:kg|g)?\]");
-                if (match.Success && decimal.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty))
-                {
-                    batchDestroyMap[item.BatchId] = qty;
-                }
-            }
-        }
-
-        var completedDisposalsList = await _context.DisposalDetails
-            .Include(dd => dd.Disposal)
-            .Where(dd => dd.Disposal.Status == "Hoàn thành" || dd.Disposal.Status == "Đã tiêu hủy")
-            .Select(dd => new { dd.BatchId, dd.DisposalQuantity, dd.Disposal.DisposalDate, dd.Disposal.Reason })
-            .ToListAsync(ct);
-
-        var completedDisposals = completedDisposalsList
-            .Where(dd =>
-            {
-                if (!auditDateMap.TryGetValue(dd.BatchId, out var aDate))
-                    return true;
-
-                if (auditCodeMap.TryGetValue(dd.BatchId, out var aCode) && !string.IsNullOrEmpty(aCode)
-                    && dd.Reason != null && dd.Reason.Contains(aCode, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
-                return aDate > DateTime.Now || dd.DisposalDate >= aDate.AddMinutes(-5);
-            })
-            .GroupBy(dd => dd.BatchId)
-            .ToDictionary(g => g.Key, g => g.Sum(x => x.DisposalQuantity));
-
-        var pendingDisposals = await _context.DisposalDetails
-            .Include(dd => dd.Disposal)
-            .Where(dd => dd.Disposal.Status == "Chờ quản lý duyệt" || dd.Disposal.Status == "Đã duyệt / Chờ hủy" || dd.Disposal.Status == "Đã duyệt")
-            .GroupBy(dd => dd.BatchId)
-            .ToDictionaryAsync(g => g.Key, g => g.Sum(x => x.DisposalQuantity), ct);
+        var tracking = await BuildBatchInventoryTrackingAsync(null, ct);
 
         return herbs.Select(h =>
         {
@@ -407,12 +407,7 @@ public class HerbService : IHerbService
                 .ThenBy(b => b.ImportDate)
                 .Select(b =>
                 {
-                    var rawDestrQty = batchDestroyMap.TryGetValue(b.BatchId, out var dQty) ? dQty : 0m;
-                    var compQty = completedDisposals.TryGetValue(b.BatchId, out var cQty) ? cQty : 0m;
-                    var auditPendingDestr = Math.Max(0m, rawDestrQty - compQty);
-                    var directPendingDestr = pendingDisposals.TryGetValue(b.BatchId, out var pQty) ? pQty : 0m;
-                    var destrQty = Math.Max(auditPendingDestr, directPendingDestr);
-                    var usableQty = Math.Max(0m, b.CurrentQuantity - destrQty);
+                    var (actualQty, usableQty, destrQty) = ComputeBatchQuantities(b.BatchId, b.CurrentQuantity, tracking);
                     return new BatchResponseDto
                     {
                         BatchId = b.BatchId,
@@ -422,7 +417,7 @@ public class HerbService : IHerbService
                         ImportDate = b.ImportDate,
                         ExpiryDate = b.ExpiryDate,
                         OriginalQuantity = b.OriginalQuantity,
-                        CurrentQuantity = b.CurrentQuantity,
+                        CurrentQuantity = actualQty,
                         SystemQuantity = b.CurrentQuantity,
                         UsableQuantity = usableQty,
                         DestroyQuantity = destrQty,
