@@ -203,6 +203,7 @@ public sealed class HerbalistRequisitionService(ApplicationDbContext db) : IHerb
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var r = await db.HerbRequisitions.Include(x => x.Allocations).SingleOrDefaultAsync(x => x.Id == id, ct);
         if (r == null) return Fail(RequisitionOutcome.NotFound, "Request was not found.");
+        if (r.CreatedBy != actor) return Fail(RequisitionOutcome.Conflict, "Chỉ người tạo phiếu yêu cầu mới có quyền đối chiếu và nhận thuốc.");
         if (r.Status != "ISSUED" || !Matches(r.RowVersion, input.RowVersion)) return Fail(RequisitionOutcome.Conflict, "The requisition has changed or has already been received.");
         if (input.Lines.Select(x => x.OutboundDetailId).Distinct().Count() != input.Lines.Length || input.Lines.Any(x => !r.Allocations.Any(a => a.Id == x.OutboundDetailId))) return Fail(RequisitionOutcome.Invalid, "Invalid issue line.");
         var outbound = await db.HerbOutbounds.SingleAsync(x => x.RequestId == id, ct);
@@ -266,6 +267,7 @@ public sealed class HerbalistRequisitionService(ApplicationDbContext db) : IHerb
         var link = await db.HerbRequisitionPrescriptions.Include(x => x.Request).ThenInclude(x => x.Allocations).SingleOrDefaultAsync(x => x.PrescriptionId == id && x.IsActive, ct);
         if (link == null) return Fail(RequisitionOutcome.NotFound, "There is no active request.");
         var r = link.Request;
+        if (r.CreatedBy != actor) return Fail(RequisitionOutcome.Conflict, "Chỉ người tạo phiếu yêu cầu mới có quyền xác nhận bốc xong.");
         if (link.CompletedAt.HasValue || await db.MedicineDispenses.AnyAsync(x => x.PrescriptionId == id, ct)) return Fail(RequisitionOutcome.Conflict, "The prescription has already been dispensed.");
         if (r.Status != "RECEIVED" || !Matches(r.RowVersion, input.RowVersion)) return Fail(RequisitionOutcome.Conflict, "Reconciliation is incomplete or the version has changed.");
         if (input.Allocations.Select(x => x.OutboundDetailId).Distinct().Count() != input.Allocations.Length || input.Allocations.Any(x => x.QuantityGrams <= 0 || decimal.Round(x.QuantityGrams, 3) != x.QuantityGrams || !r.Allocations.Any(a => a.Id == x.OutboundDetailId))) return Fail(RequisitionOutcome.Invalid, "Invalid allocation.");
@@ -334,6 +336,7 @@ public sealed class HerbalistRequisitionService(ApplicationDbContext db) : IHerb
     private async Task<object?> RequestSummary(int id, CancellationToken ct) => await db.HerbRequisitions.AsNoTracking().Where(r => r.Id == id).Select(r => new
     {
         r.Id,
+        r.CreatedBy,
         r.WarehouseId,
         r.Status,
         r.CreatedAt,
@@ -425,6 +428,7 @@ public sealed class HerbalistRequisitionService(ApplicationDbContext db) : IHerb
         if (!await SchemaReady(ct)) return Fail(RequisitionOutcome.SchemaUnavailable, MissingSchema);
         Dates(f);
         var q = db.HerbRequisitions.AsNoTracking().AsQueryable();
+        if (f.CreatedBy.HasValue) q = q.Where(r => r.CreatedBy == f.CreatedBy.Value);
         if (!string.IsNullOrEmpty(f.Status)) q = q.Where(r => r.Status == f.Status);
         if (f.FromDate.HasValue) q = q.Where(r => r.CreatedAt >= f.FromDate.Value.Date.AddHours(-7));
         if (f.ToDate.HasValue) q = q.Where(r => r.CreatedAt < f.ToDate.Value.Date.AddDays(1).AddHours(-7));

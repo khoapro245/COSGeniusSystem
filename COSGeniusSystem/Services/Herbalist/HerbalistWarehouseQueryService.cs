@@ -26,7 +26,9 @@ public sealed class HerbalistWarehouseQueryService(ApplicationDbContext db) : IH
         var count = await q.CountAsync(ct);
         var items = await q.OrderBy(r => r.Id).Skip((pageNumber - 1) * 10).Take(10).Select(r => new
         {
-            r.Id, r.RequisitionCode, r.CreatedBy, r.WarehouseId, r.CreatedAt, r.Note, r.Status, rowVersion = Convert.ToBase64String(r.RowVersion),
+            r.Id, r.RequisitionCode, r.CreatedBy,
+            createdByName = db.Users.Where(u => u.UserId == r.CreatedBy).Select(u => u.FullName).FirstOrDefault(),
+            r.WarehouseId, r.CreatedAt, r.Note, r.Status, rowVersion = Convert.ToBase64String(r.RowVersion),
             prescriptionIds = r.Prescriptions.Select(l => l.PrescriptionId).ToList(),
             ingredients = r.Details.GroupBy(d => new { d.HerbId, d.UnitSnapshot }).Select(g => new { g.Key.HerbId, g.Key.UnitSnapshot, totalGrams = g.Sum(d => d.RequestedQuantity) }).ToList()
         }).ToListAsync(ct);
@@ -39,6 +41,7 @@ public sealed class HerbalistWarehouseQueryService(ApplicationDbContext db) : IH
         var r = await db.HerbRequisitions.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
         if (r == null) return new HerbalistWarehouseResult(WarehouseMutationOutcome.NotFound, "Requisition was not found.");
         var warehouse = await db.Warehouses.Where(w => w.WarehouseId == r.WarehouseId).Select(w => w.WarehouseName).SingleAsync(ct);
+        var createdByName = await db.Users.Where(u => u.UserId == r.CreatedBy).Select(u => u.FullName).FirstOrDefaultAsync(ct);
         var requirements = await (from d in db.HerbRequisitionDetails.AsNoTracking()
             join h in db.Herbs on d.HerbId equals h.HerbId
             where d.RequestId == id
@@ -54,7 +57,7 @@ public sealed class HerbalistWarehouseQueryService(ApplicationDbContext db) : IH
             .Select(x => new { x.Id, x.ReportCode, x.OutboundId, x.Content, x.Status, x.Resolution,
                 x.ReportedBy, x.ReportedAt, x.ResolvedBy, x.ResolvedAt,
                 details = x.Details.Select(d => new { d.Id, d.OutboundDetailId, d.ExpectedQuantity, d.ReceivedQuantity, d.DifferenceQuantity, d.Reason }).ToList() }).ToListAsync(ct);
-        return new HerbalistWarehouseResult(WarehouseMutationOutcome.Success, "Thành công.", new { discrepancies, r.Id, r.RequisitionCode, r.WarehouseId, warehouse, r.CreatedBy, r.CreatedAt, r.Status, r.Note, r.RejectionReason, r.ClosedBy, r.ClosedAt, rowVersion = Convert.ToBase64String(r.RowVersion), requirements, outbounds, allocations, demandLinks });
+        return new HerbalistWarehouseResult(WarehouseMutationOutcome.Success, "Thành công.", new { discrepancies, r.Id, r.RequisitionCode, r.WarehouseId, warehouse, r.CreatedBy, createdByName, r.CreatedAt, r.Status, r.Note, r.RejectionReason, r.ClosedBy, r.ClosedAt, rowVersion = Convert.ToBase64String(r.RowVersion), requirements, outbounds, allocations, demandLinks });
     }
 
     public async Task<HerbalistWarehouseResult> EligibleBatchesAsync(int id, CancellationToken ct)

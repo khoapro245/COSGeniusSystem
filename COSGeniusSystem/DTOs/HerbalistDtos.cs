@@ -8,6 +8,7 @@ public class HerbalistFilter
     public string? Status { get; set; }
     public int? DoctorId { get; set; }
     public int? CompletedBy { get; set; }
+    public int? CreatedBy { get; set; }
     public int? PatientId { get; set; }
     public DateTime? FromDate { get; set; }
     public DateTime? ToDate { get; set; }

@@ -88,7 +88,7 @@ public sealed class PatientService(ApplicationDbContext db) : IPatientService
                 || (p.PatientCode != null && p.PatientCode.Contains(keyword)));
         }
         var totalCount = await query.CountAsync(ct);
-        var items = await query.OrderBy(p => p.PatientId).Skip((pageNumber - 1) * pageSize).Take(pageSize)
+        var items = await query.OrderByDescending(p => p.PatientId).Skip((pageNumber - 1) * pageSize).Take(pageSize)
             .Select(PatientMapping.Projection).ToListAsync(ct);
         return new(items, pageNumber, pageSize, totalCount);
     }
