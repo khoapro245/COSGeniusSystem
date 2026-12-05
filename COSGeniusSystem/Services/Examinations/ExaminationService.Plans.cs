@@ -38,6 +38,10 @@ public sealed partial class ExaminationService
         SaveTreatmentPlanRequest request, CancellationToken ct)
     {
         Validate(request);
+        if (request.PlannedSessionCount > 15 && request.ConfirmedSessionCount != request.PlannedSessionCount)
+            throw new BadRequestException("This treatment plan exceeds the usual 15-session review threshold. Confirm the exact session count to continue.");
+        if (request.PlannedSessionCount <= 15 && request.ConfirmedSessionCount.HasValue)
+            throw new BadRequestException("Session-count confirmation is only accepted for plans exceeding 15 sessions.");
         if (request.Items.Count == 0)
             throw new BadRequestException("Select at least one service before saving a draft indication.");
         foreach (var item in request.Items) Validate(item);
@@ -106,7 +110,7 @@ public sealed partial class ExaminationService
     }
 
     public async Task<TreatmentPlanResponse> ConfirmPlanAsync(ClaimsPrincipal actor, int registrationId, int planId,
-        VersionRequest request, CancellationToken ct)
+        ConfirmTreatmentPlanRequest request, CancellationToken ct)
     {
         Validate(request);
         await WriteAsync(actor, registrationId, true, async registration =>
@@ -114,6 +118,10 @@ public sealed partial class ExaminationService
             var record = await RecordAsync(registration, false, ct);
             var plan = await PlanAsync(record.RecordId, planId, ct);
             if (plan.DoctorId != record.DoctorId) throw new ConflictException("The doctor information in the treatment plan is inconsistent.");
+            if (plan.PlannedSessionCount > 15 && request.ConfirmedSessionCount != plan.PlannedSessionCount)
+                throw new BadRequestException("This treatment plan exceeds the usual 15-session review threshold. Confirm the exact session count to continue.");
+            if (plan.PlannedSessionCount <= 15 && request.ConfirmedSessionCount.HasValue)
+                throw new BadRequestException("Session-count confirmation is only accepted for plans exceeding 15 sessions.");
             if (plan.ConfirmedAt.HasValue && plan.Status != "DRAFT") return true;
             await RecordAsync(registration, true, ct);
             Draft(plan.Status);

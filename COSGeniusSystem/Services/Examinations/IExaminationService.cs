@@ -25,6 +25,6 @@ public interface IExaminationService
     Task DeletePrescriptionAsync(ClaimsPrincipal actor, int registrationId, int prescriptionId, VersionRequest? request, CancellationToken ct);
     Task<TreatmentPlanResponse> CreatePlanAsync(ClaimsPrincipal actor, int registrationId, CancellationToken ct);
     Task<TreatmentPlanResponse> SavePlanAsync(ClaimsPrincipal actor, int registrationId, int planId, SaveTreatmentPlanRequest request, CancellationToken ct);
-    Task<TreatmentPlanResponse> ConfirmPlanAsync(ClaimsPrincipal actor, int registrationId, int planId, VersionRequest request, CancellationToken ct);
+    Task<TreatmentPlanResponse> ConfirmPlanAsync(ClaimsPrincipal actor, int registrationId, int planId, ConfirmTreatmentPlanRequest request, CancellationToken ct);
     Task DeletePlanAsync(ClaimsPrincipal actor, int registrationId, int planId, VersionRequest? request, CancellationToken ct);
 }
