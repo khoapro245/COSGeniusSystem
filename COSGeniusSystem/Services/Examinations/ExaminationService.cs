@@ -138,6 +138,11 @@ public sealed partial class ExaminationService(ApplicationDbContext db, IPatient
         var now = DateTime.UtcNow;
         var businessDate = request.BusinessDate ?? DateOnly.FromDateTime(now.AddHours(7));
         ValidateBusinessDate(businessDate);
+        var patient = await db.Patients.SingleOrDefaultAsync(p => p.PatientId == request.PatientId, ct)
+            ?? throw new NotFoundException("Patient was not found.");
+        if (patient.DateOfBirth is null) throw new BadRequestException(ExaminationMessages.BirthDateRequiredForRegistration);
+        if (Examinations.VitalSignsRules.AgeOn(patient.DateOfBirth, businessDate) is not >= 3)
+            throw new BadRequestException(ExaminationMessages.MinimumRegistrationAge);
         var session = string.IsNullOrWhiteSpace(request.Session)
             ? (now.AddHours(7).Hour < 12 ? "MORNING" : "AFTERNOON")
             : request.Session.Trim().ToUpperInvariant();
@@ -438,6 +443,11 @@ public sealed partial class ExaminationService(ApplicationDbContext db, IPatient
         {
             var record = await RecordAsync(registration, true, ct);
             Version(record.RowVersion, request.RowVersion);
+            ValidateVitalData(request);
+            var patient = await db.Patients.SingleAsync(p => p.PatientId == registration.PatientId, ct);
+            var assessment = Examinations.VitalSignsRules.Assess(patient, registration.BusinessDate, request);
+            if (assessment.Alerts.Count > 0 && !request.ConfirmAbnormalVitals)
+                throw new BadRequestException(ExaminationMessages.VitalAlertsPrefix + string.Join("; ", assessment.Alerts.Select(a => $"{a.Field} {a.Value} {a.Unit}: {a.Reason}")) + " Kiểm tra lại và xác nhận kết quả đo trước khi lưu.");
             ApplyClinical(request, record);
             record.UpdatedAt = DateTime.UtcNow;
             return true;
@@ -528,5 +538,15 @@ public sealed partial class ExaminationService(ApplicationDbContext db, IPatient
         target.TraditionalDiagnosis = source.TraditionalDiagnosis;
         target.Icdcode = source.Icdcode;
         target.Icddescription = source.Icddescription;
+    }
+
+    private static void ValidateVitalData(MedicalRecordData data)
+    {
+        static bool Fraction(decimal? value, int digits) => !value.HasValue || decimal.Round(value.Value, digits) == value.Value;
+        if (data.PulseRate < 0 || data.RespiratoryRate < 0) throw new BadRequestException("Mạch và nhịp thở phải là số nguyên không âm.");
+        if (data.Temperature is < 0 or > 999.9m || !Fraction(data.Temperature, 1)) throw new BadRequestException("Nhiệt độ phải có tối đa một chữ số thập phân và nằm trong khả năng lưu của hệ thống.");
+        if (data.HeightCm is <= 0 or > 9999.99m || !Fraction(data.HeightCm, 1)) throw new BadRequestException("Chiều cao phải lớn hơn 0 cm, có tối đa một chữ số thập phân và nằm trong khả năng lưu.");
+        if (data.WeightKg is <= 0 or > 9999.99m || !Fraction(data.WeightKg, 2)) throw new BadRequestException("Cân nặng phải lớn hơn 0 kg, có tối đa hai chữ số thập phân và nằm trong khả năng lưu.");
+        if (data.SpO2 is < 0 or > 100 || data.SpO2.HasValue && data.SpO2.Value != decimal.Truncate(data.SpO2.Value)) throw new BadRequestException("SpO₂ phải là số nguyên từ 0 đến 100%.");
     }
 }

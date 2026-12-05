@@ -85,12 +85,13 @@ public class MedicalRecordData
     [StringLength(500, ErrorMessage = "Preliminary diagnosis must not exceed 500 characters.")] public string? PreliminaryDiagnosis { get; set; }
     [StringLength(500, ErrorMessage = "Final diagnosis must not exceed 500 characters.")] public string? FinalDiagnosis { get; set; }
     [StringLength(10000, ErrorMessage = "Doctor instructions must not exceed 10,000 characters.")] public string? DoctorAdvice { get; set; }
-    [Range(1, 400, ErrorMessage = "Pulse must be an integer between 1 and 400 beats per minute.")] public short? PulseRate { get; set; }
-    [Range(typeof(decimal), "20", "50", ErrorMessage = "Temperature must be a number between 20 and 50 degrees Celsius.")] public decimal? Temperature { get; set; }
-    [Range(1, 150, ErrorMessage = "Respiratory rate must be an integer between 1 and 150 breaths per minute.")] public short? RespiratoryRate { get; set; }
-    [Range(typeof(decimal), "1", "300", ErrorMessage = "Height must be a number between 1 and 300 cm.")] public decimal? HeightCm { get; set; }
-    [Range(typeof(decimal), "0.1", "1000", ErrorMessage = "Weight must be a number between 0.1 and 1000 kg.")] public decimal? WeightKg { get; set; }
-    [Range(typeof(decimal), "0", "100", ErrorMessage = "SpO2 must be a number between 0 and 100 percent.")] public decimal? SpO2 { get; set; }
+    [Range(0, short.MaxValue, ErrorMessage = "Mạch phải là số nguyên không âm.")] public short? PulseRate { get; set; }
+    public decimal? Temperature { get; set; }
+    [Range(0, short.MaxValue, ErrorMessage = "Nhịp thở phải là số nguyên không âm.")] public short? RespiratoryRate { get; set; }
+    public decimal? HeightCm { get; set; }
+    public decimal? WeightKg { get; set; }
+    [Range(typeof(decimal), "0", "100", ErrorMessage = "SpO₂ phải là số nguyên từ 0 đến 100%.")] public decimal? SpO2 { get; set; }
+    public bool ConfirmAbnormalVitals { get; set; }
     [StringLength(10000, ErrorMessage = "Inspection findings must not exceed 10,000 characters.")] public string? Inspection { get; set; }
     [StringLength(10000, ErrorMessage = "Listening and smelling findings must not exceed 10,000 characters.")] public string? ListeningSmelling { get; set; }
     [StringLength(10000, ErrorMessage = "Inquiry findings must not exceed 10,000 characters.")] public string? Inquiry { get; set; }

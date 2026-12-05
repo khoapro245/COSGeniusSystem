@@ -114,6 +114,7 @@ public sealed class ExaminationRegistrationTests
                 PatientId = 1,
                 PatientCode = "BN001",
                 FullName = "Patient One",
+                DateOfBirth = scope.BusinessDate.AddYears(-30),
                 Phone = "0912345678"
             });
             await scope.Db.SaveChangesAsync();
@@ -250,6 +251,22 @@ public sealed class ExaminationRegistrationTests
         await Assert.ThrowsAsync<NotFoundException>(() =>
             s.Service.CreateAsync(ReceptionActor(), s.CreateRequest(patientId: 999), default));
         s.Db.ChangeTracker.Clear();
+        Assert.Empty(await s.Db.ExaminationRegistrations.ToListAsync());
+        Assert.Empty(await s.Db.ExaminationQueueCounters.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateAsync_MissingOrUnderThreeDateOfBirth_RejectsWithoutQueueOrRegistration(bool missingBirthDate)
+    {
+        using var s = await Scope.CreateAsync();
+        var patient = await s.Db.Patients.SingleAsync();
+        patient.DateOfBirth = missingBirthDate ? null : s.BusinessDate.AddYears(-3).AddDays(1);
+        await s.Db.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<BadRequestException>(() => s.Service.CreateAsync(ReceptionActor(), s.CreateRequest(), default));
+
         Assert.Empty(await s.Db.ExaminationRegistrations.ToListAsync());
         Assert.Empty(await s.Db.ExaminationQueueCounters.ToListAsync());
     }
