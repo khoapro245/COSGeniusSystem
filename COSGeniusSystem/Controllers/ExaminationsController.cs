@@ -143,7 +143,7 @@ public sealed class ExaminationsController(IExaminationService service) : BaseAp
     [HttpPost("{registrationId:int:min(1)}/treatment-plans/{planId:int:min(1)}/confirm")]
     [Authorize(Roles = RoleConstants.Doctor)]
     public async Task<ActionResult<ApiResponseModel<TreatmentPlanResponse>>> Confirm(int registrationId, int planId,
-        VersionRequest request, CancellationToken ct) =>
+        ConfirmTreatmentPlanRequest request, CancellationToken ct) =>
         SuccessResponse(ExaminationMessages.Confirmed, await service.ConfirmPlanAsync(User, registrationId, planId, request, ct));
 
     [HttpDelete("{registrationId:int:min(1)}/treatment-plans/{planId:int:min(1)}")]

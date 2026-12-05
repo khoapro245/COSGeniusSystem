@@ -79,6 +79,11 @@ public class VersionRequest
     [Required(ErrorMessage = "This field is required."), MinLength(8, ErrorMessage = "The value is shorter than the minimum allowed length."), MaxLength(8, ErrorMessage = "The value exceeds the maximum allowed length.")] public byte[] RowVersion { get; set; } = [];
 }
 
+public sealed class ConfirmTreatmentPlanRequest : VersionRequest
+{
+    public int? ConfirmedSessionCount { get; set; }
+}
+
 public class MedicalRecordData
 {
     [StringLength(10000, ErrorMessage = "Symptoms must not exceed 10,000 characters.")] public string? Symptoms { get; set; }
@@ -142,14 +147,15 @@ public sealed class SaveTreatmentPlanRequest : VersionRequest
 {
     [Required(ErrorMessage = "The indication or treatment plan name is required."), StringLength(200, ErrorMessage = "Indication name must not exceed 200 characters.")] public string PlanName { get; set; } = "";
     [Required(ErrorMessage = "This field is required."), RegularExpression("^(SINGLE|COURSE)$", ErrorMessage = "Treatment type must be SINGLE or COURSE.")] public string TreatmentType { get; set; } = "SINGLE";
-    [Range(1, 10000, ErrorMessage = "The total number of sessions must be an integer between 1 and 10,000.")] public int PlannedSessionCount { get; set; } = 1;
+    [Range(1, 50, ErrorMessage = "The total number of sessions must be an integer between 1 and 50.")] public int PlannedSessionCount { get; set; } = 1;
+    public int? ConfirmedSessionCount { get; set; }
     [StringLength(10000, ErrorMessage = "Description must not exceed 10,000 characters.")] public string? Description { get; set; }
     [Required(ErrorMessage = "The service list must not be empty."), MaxLength(500, ErrorMessage = "The value exceeds the maximum allowed length.")] public List<PlanItemRequest> Items { get; set; } = [];
-    [MaxLength(10000, ErrorMessage = "The value exceeds the maximum allowed length.")] public List<PlannedSessionRequest>? Sessions { get; set; }
+    [MaxLength(50, ErrorMessage = "The value exceeds the maximum allowed length.")] public List<PlannedSessionRequest>? Sessions { get; set; }
 }
 
 public sealed class PlannedSessionRequest
 {
-    [Range(1, 10000, ErrorMessage = "Session number must be an integer between 1 and 10,000.")] public int SessionNumber { get; set; }
+    [Range(1, 50, ErrorMessage = "Session number must be an integer between 1 and 50.")] public int SessionNumber { get; set; }
     [Required(ErrorMessage = "The session service list must not be empty."), MaxLength(500, ErrorMessage = "The value exceeds the maximum allowed length.")] public List<int> ServiceIds { get; set; } = [];
 }
