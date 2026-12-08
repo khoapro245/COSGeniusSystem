@@ -51,6 +51,23 @@ public class DisposalService : IDisposalService
 
     public async Task<DisposalDto> CreateDisposalAsync(CreateDisposalRequest request, CancellationToken ct = default)
     {
+        var auditMatch = !string.IsNullOrWhiteSpace(request.Reason)
+            ? Regex.Match(request.Reason, @"KK\d+", RegexOptions.IgnoreCase)
+            : Match.Empty;
+        if (auditMatch.Success)
+        {
+            var auditCode = auditMatch.Value.ToUpperInvariant();
+            var existingDisposal = await _context.Disposals
+                .AsNoTracking()
+                .Where(d => d.Status != "Từ chối" && d.Status != "Đã hủy" && d.Reason != null && d.Reason.Contains(auditCode))
+                .Select(d => new { d.DisposalCode, d.Status })
+                .FirstOrDefaultAsync(ct);
+            if (existingDisposal != null)
+            {
+                throw new ConflictException($"Đợt kiểm kê {auditCode} đã có phiếu tiêu hủy ({existingDisposal.DisposalCode} - {existingDisposal.Status}), không thể tạo trùng.");
+            }
+        }
+
         var existingCodes = await _context.Disposals
             .Select(d => d.DisposalCode)
             .ToListAsync(ct);
@@ -77,7 +94,7 @@ public class DisposalService : IDisposalService
             CreatedBy = creatorId,
             DisposalDate = DateTime.Now,
             Reason = request.Reason ?? "Đề xuất tiêu hủy dược liệu",
-            Status = string.IsNullOrWhiteSpace(request.Status) ? "Chờ quản lý duyệt" : request.Status
+            Status = string.IsNullOrWhiteSpace(request.Status) ? "Chờ tiêu hủy" : request.Status
         };
 
         if (request.Items != null && request.Items.Count > 0)
@@ -164,6 +181,46 @@ public class DisposalService : IDisposalService
 
         await _context.SaveChangesAsync(ct);
         return (await GetDisposalByIdOrCodeAsync(item.DisposalCode, ct))!;
+    }
+
+    public async Task<DisposalDto> StartDisposalAsync(string idOrCode, CancellationToken ct = default)
+    {
+        var isNumeric = int.TryParse(idOrCode, out int id);
+        var item = await _context.Disposals
+            .FirstOrDefaultAsync(d => (isNumeric && d.DisposalId == id) || d.DisposalCode == idOrCode, ct)
+            ?? throw new NotFoundException($"Disposal '{idOrCode}' was not found.");
+
+        if (item.Status != "Chờ tiêu hủy" && item.Status != "Đã duyệt / Chờ hủy")
+        {
+            throw new ConflictException($"Không thể tiến hành tiêu hủy phiếu đang ở trạng thái '{item.Status}'.");
+        }
+
+        item.Status = "Đang tiêu hủy";
+        await _context.SaveChangesAsync(ct);
+        return (await GetDisposalByIdOrCodeAsync(item.DisposalCode, ct))!;
+    }
+
+    public async Task DeleteDisposalAsync(string idOrCode, CancellationToken ct = default)
+    {
+        var isNumeric = int.TryParse(idOrCode, out int id);
+        var item = await _context.Disposals
+            .Include(d => d.DisposalDetails)
+            .FirstOrDefaultAsync(d => (isNumeric && d.DisposalId == id) || d.DisposalCode == idOrCode, ct)
+            ?? throw new NotFoundException($"Disposal '{idOrCode}' was not found.");
+
+        // Chỉ cho phép xóa phiếu ở trạng thái Chờ tiêu hủy; không cho xóa khi Đang tiêu hủy hoặc Hoàn thành
+        if (item.Status == "Đang tiêu hủy" || item.Status == "Hoàn thành" || item.Status == "Đã tiêu hủy" ||
+            (item.Status != "Chờ tiêu hủy" && item.Status != "Đã duyệt / Chờ hủy"))
+        {
+            throw new ConflictException($"Không thể xóa phiếu tiêu hủy đang ở trạng thái '{item.Status}'. Chỉ được xóa phiếu ở trạng thái Chờ tiêu hủy.");
+        }
+
+        if (item.DisposalDetails.Count > 0)
+        {
+            _context.DisposalDetails.RemoveRange(item.DisposalDetails);
+        }
+        _context.Disposals.Remove(item);
+        await _context.SaveChangesAsync(ct);
     }
 
     private async Task EnsureSeedDisposalsAsync(CancellationToken ct)

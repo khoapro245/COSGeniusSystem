@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using COSGeniusSystem.Commons;
 using COSGeniusSystem.DTOs;
 using COSGeniusSystem.Exceptions;
@@ -14,6 +16,7 @@ public class AuthService : IAuthService
     private readonly ITokenService _tokenService;
     private readonly ITokenBlacklistService _tokenBlacklistService;
     private readonly ILogger<AuthService> _logger;
+    private static readonly ConcurrentDictionary<string, (int UserId, DateTime ExpiresAt)> _resetTokens = new();
 
     public AuthService(
         ApplicationDbContext context,
@@ -218,6 +221,83 @@ public class AuthService : IAuthService
 
         var roles = user.UserRoles.Select(ur => ur.Role.RoleCode).ToList();
         return MapToUserInfoResponseDto(user, roles);
+    }
+
+    public async Task<ForgotPasswordResponseDto> ForgotPasswordAsync(ForgotPasswordRequestDto request, CancellationToken ct = default)
+    {
+        var username = request.Username.Trim().ToLower();
+        var email = request.Email.Trim().ToLower();
+        var phone = request.Phone.Trim();
+
+        var user = await _context.Users.FirstOrDefaultAsync(
+            u => u.Username.ToLower() == username
+              && u.Email != null && u.Email.ToLower() == email
+              && u.Phone != null && u.Phone.Trim() == phone,
+            ct);
+
+        if (user == null)
+        {
+            throw new BadRequestException("Thông tin tài khoản (tên đăng nhập, email hoặc số điện thoại) không khớp.");
+        }
+
+        if (!user.IsActive)
+        {
+            throw new ForbiddenException("Tài khoản đã bị vô hiệu hóa. Vui lòng liên hệ quản trị viên.");
+        }
+
+        // Prune expired tokens opportunistically.
+        var now = DateTime.UtcNow;
+        foreach (var entry in _resetTokens)
+        {
+            if (entry.Value.ExpiresAt <= now)
+            {
+                _resetTokens.TryRemove(entry.Key, out _);
+            }
+        }
+
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+        const int expiresInSeconds = 900;
+        _resetTokens[token] = (user.UserId, now.AddSeconds(expiresInSeconds));
+
+        _logger.LogInformation("Password reset token generated for userId: {UserId}", user.UserId);
+
+        return new ForgotPasswordResponseDto
+        {
+            ResetToken = token,
+            ExpiresInSeconds = expiresInSeconds,
+            Username = user.Username
+        };
+    }
+
+    public async Task ResetPasswordAsync(ResetPasswordRequestDto request, CancellationToken ct = default)
+    {
+        var token = request.ResetToken.Trim();
+        if (!_resetTokens.TryRemove(token, out var entry) || entry.ExpiresAt <= DateTime.UtcNow)
+        {
+            throw new BadRequestException("Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng xác minh lại.");
+        }
+
+        var newPassword = request.NewPassword.Trim();
+        if (newPassword.Length < 6)
+        {
+            throw new BadRequestException("Mật khẩu mới phải có ít nhất 6 ký tự.");
+        }
+
+        var user = await _context.Users.FirstOrDefaultAsync(u => u.UserId == entry.UserId, ct);
+        if (user == null)
+        {
+            throw new NotFoundException("Không tìm thấy tài khoản.");
+        }
+
+        if (!user.IsActive)
+        {
+            throw new ForbiddenException("Tài khoản đã bị vô hiệu hóa.");
+        }
+
+        user.PasswordHash = _passwordHasher.HashPassword(newPassword);
+        await _context.SaveChangesAsync(ct);
+
+        _logger.LogInformation("Password reset completed for userId: {UserId}", user.UserId);
     }
 
     private static UserInfoResponseDto MapToUserInfoResponseDto(User user, List<string> roles)

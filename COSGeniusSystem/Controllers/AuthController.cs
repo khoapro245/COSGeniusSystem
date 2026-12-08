@@ -100,4 +100,34 @@ public class AuthController : BaseApiController
         var profile = await _authService.UpdateProfileAsync(userId, request, ct);
         return SuccessResponse(SystemMessages.UserUpdated, profile);
     }
+
+    /// <summary>
+    /// Verify account identity (username, email, phone) and issue a short-lived password reset token
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("forgot-password")]
+    [ProducesResponseType(typeof(ApiResponseModel<ForgotPasswordResponseDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponseModel<ValidationErrorData>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponseModel<object>), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<ApiResponseModel<ForgotPasswordResponseDto>>> ForgotPassword(
+        [FromBody] ForgotPasswordRequestDto request, CancellationToken ct = default)
+    {
+        var result = await _authService.ForgotPasswordAsync(request, ct);
+        return Ok(new ApiResponseModel<ForgotPasswordResponseDto>(StatusCodes.Status200OK, "Xác minh tài khoản thành công.", true, result));
+    }
+
+    /// <summary>
+    /// Reset user password using a valid reset token
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("reset-password")]
+    [ProducesResponseType(typeof(ApiResponseModel<object?>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponseModel<ValidationErrorData>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponseModel<object>), StatusCodes.Status403Forbidden)]
+    public async Task<ActionResult<ApiResponseModel<object?>>> ResetPassword(
+        [FromBody] ResetPasswordRequestDto request, CancellationToken ct = default)
+    {
+        await _authService.ResetPasswordAsync(request, ct);
+        return Ok(new ApiResponseModel<object?>(StatusCodes.Status200OK, "Đặt lại mật khẩu thành công.", true, null));
+    }
 }

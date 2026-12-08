@@ -85,5 +85,27 @@ public class DisposalsController : BaseApiController
         var result = await _disposalService.ExecuteDisposalAsync(idOrCode, request, ct);
         return SuccessResponse(new SystemMessage(200, "Disposal executed and inventory reduced successfully.", true), result);
     }
+
+    /// <summary>
+    /// API-DISPOSAL-07: Nhân viên kho bắt đầu tiến hành tiêu hủy (chuyển sang Đang tiêu hủy).
+    /// PUT /api/v1/disposals/{idOrCode}/start
+    /// </summary>
+    [HttpPut("{idOrCode}/start")]
+    public async Task<ActionResult<ApiResponseModel<DisposalDto>>> StartDisposal(string idOrCode, CancellationToken ct = default)
+    {
+        var result = await _disposalService.StartDisposalAsync(idOrCode, ct);
+        return SuccessResponse(new SystemMessage(200, "Disposal started successfully.", true), result);
+    }
+
+    /// <summary>
+    /// API-DISPOSAL-08: Xóa phiếu tiêu hủy (chỉ xóa khi ở trạng thái Chờ tiêu hủy).
+    /// DELETE /api/v1/disposals/{idOrCode}
+    /// </summary>
+    [HttpDelete("{idOrCode}")]
+    public async Task<ActionResult<ApiResponseModel<object?>>> DeleteDisposal(string idOrCode, CancellationToken ct = default)
+    {
+        await _disposalService.DeleteDisposalAsync(idOrCode, ct);
+        return SuccessResponse(new SystemMessage(200, "Disposal deleted successfully.", true));
+    }
 }
 
