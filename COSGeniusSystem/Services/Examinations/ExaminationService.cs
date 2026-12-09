@@ -447,7 +447,7 @@ public sealed partial class ExaminationService(ApplicationDbContext db, IPatient
             var patient = await db.Patients.SingleAsync(p => p.PatientId == registration.PatientId, ct);
             var assessment = Examinations.VitalSignsRules.Assess(patient, registration.BusinessDate, request);
             if (assessment.Alerts.Count > 0 && !request.ConfirmAbnormalVitals)
-                throw new BadRequestException(ExaminationMessages.VitalAlertsPrefix + string.Join("; ", assessment.Alerts.Select(a => $"{a.Field} {a.Value} {a.Unit}: {a.Reason}")) + " Kiểm tra lại và xác nhận kết quả đo trước khi lưu.");
+                throw new BadRequestException(ExaminationMessages.VitalAlertsPrefix + string.Join("; ", assessment.Alerts.Select(a => $"{a.Field}: {a.Reason}")) + " Kiểm tra lại và xác nhận kết quả đo trước khi lưu.");
             ApplyClinical(request, record);
             record.UpdatedAt = DateTime.UtcNow;
             return true;
@@ -543,10 +543,15 @@ public sealed partial class ExaminationService(ApplicationDbContext db, IPatient
     private static void ValidateVitalData(MedicalRecordData data)
     {
         static bool Fraction(decimal? value, int digits) => !value.HasValue || decimal.Round(value.Value, digits) == value.Value;
-        if (data.PulseRate < 0 || data.RespiratoryRate < 0) throw new BadRequestException("Mạch và nhịp thở phải là số nguyên không âm.");
+        if (data.PulseRate is < 1 or > 300) throw new BadRequestException("Mạch phải nằm trong khoảng thực tế 1–300 lần/phút.");
+        if (data.RespiratoryRate is < 1 or > 100) throw new BadRequestException("Nhịp thở phải nằm trong khoảng thực tế 1–100 lần/phút.");
         if (data.Temperature is < 0 or > 999.9m || !Fraction(data.Temperature, 1)) throw new BadRequestException("Nhiệt độ phải có tối đa một chữ số thập phân và nằm trong khả năng lưu của hệ thống.");
+        if (data.Temperature is < 30m or > 45m) throw new BadRequestException("Nhiệt độ phải nằm trong phạm vi thực tế (30–45 °C).");
         if (data.HeightCm is <= 0 or > 9999.99m || !Fraction(data.HeightCm, 1)) throw new BadRequestException("Chiều cao phải lớn hơn 0 cm, có tối đa một chữ số thập phân và nằm trong khả năng lưu.");
+        if (data.HeightCm is <= 80m or > 250m) throw new BadRequestException("Chiều cao phải nằm trong phạm vi thực tế (trên 80–250 cm).");
         if (data.WeightKg is <= 0 or > 9999.99m || !Fraction(data.WeightKg, 2)) throw new BadRequestException("Cân nặng phải lớn hơn 0 kg, có tối đa hai chữ số thập phân và nằm trong khả năng lưu.");
+        if (data.WeightKg is <= 8m or > 500m) throw new BadRequestException("Cân nặng phải nằm trong phạm vi thực tế (trên 8–500 kg).");
         if (data.SpO2 is < 0 or > 100 || data.SpO2.HasValue && data.SpO2.Value != decimal.Truncate(data.SpO2.Value)) throw new BadRequestException("SpO₂ phải là số nguyên từ 0 đến 100%.");
+        if (data.SpO2 is 0) throw new BadRequestException("SpO₂ phải nằm trong khoảng thực tế 1–100%.");
     }
 }
