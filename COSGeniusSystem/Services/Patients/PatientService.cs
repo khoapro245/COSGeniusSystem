@@ -99,6 +99,17 @@ public sealed class PatientService(ApplicationDbContext db) : IPatientService
     public async Task<PatientResponse> CreateAsync(COSGeniusSystem.DTOs.CreatePatientRequest request, CancellationToken ct)
     {
         ValidateLegacy(request);
+        if (!string.IsNullOrWhiteSpace(request.IdentityCard))
+        {
+            var identityCard = request.IdentityCard.Trim();
+            var duplicateIdentityCard = await db.Patients
+                .AnyAsync(p => p.IdentityCard == identityCard, ct);
+            if (duplicateIdentityCard)
+                throw new BadRequestException("This identity card number is already used by another patient in the system.");
+
+            request.IdentityCard = identityCard;
+        }
+
         request.Phone = PatientPhone.Validate(request.Phone, required: true)!;
         if (!string.IsNullOrWhiteSpace(request.ContactFullName))
         {
