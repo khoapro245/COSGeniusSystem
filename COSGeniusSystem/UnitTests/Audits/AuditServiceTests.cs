@@ -59,6 +59,20 @@ public class AuditServiceTests : IDisposable
         return (await _context.Batches.SingleAsync(b => b.BatchId == 1)).CurrentQuantity;
     }
 
+    [Fact]
+    public async Task GetAuditsAsync_EmptyDatabase_ReturnsEmptyWithoutCreatingAudits()
+    {
+        Assert.Empty(await _service.GetAuditsAsync());
+        Assert.Empty(await _context.InventoryAudits.ToListAsync());
+    }
+
+    [Fact]
+    public async Task GetAuditByIdOrCodeAsync_MissingAudit_ReturnsNullWithoutCreatingAudits()
+    {
+        Assert.Null(await _service.GetAuditByIdOrCodeAsync("KK99999"));
+        Assert.Empty(await _context.InventoryAudits.ToListAsync());
+    }
+
     // UTC-AUDIT-001
     [Fact]
     public async Task CreateAuditAsync_ValidRequest_CreatesAudit()

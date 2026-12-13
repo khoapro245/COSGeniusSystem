@@ -18,8 +18,6 @@ public class DisposalService : IDisposalService
 
     public async Task<List<DisposalDto>> GetDisposalsAsync(CancellationToken ct = default)
     {
-        await EnsureSeedDisposalsAsync(ct);
-
         var list = await _context.Disposals
             .AsNoTracking()
             .Include(d => d.Warehouse)
@@ -35,8 +33,6 @@ public class DisposalService : IDisposalService
 
     public async Task<DisposalDto?> GetDisposalByIdOrCodeAsync(string idOrCode, CancellationToken ct = default)
     {
-        await EnsureSeedDisposalsAsync(ct);
-
         var isNumeric = int.TryParse(idOrCode, out int id);
         var item = await _context.Disposals
             .Include(d => d.Warehouse)
@@ -221,97 +217,6 @@ public class DisposalService : IDisposalService
         }
         _context.Disposals.Remove(item);
         await _context.SaveChangesAsync(ct);
-    }
-
-    private async Task EnsureSeedDisposalsAsync(CancellationToken ct)
-    {
-        // Ensure TH00010 exists in database
-        var hasTH10 = await _context.Disposals.AnyAsync(d => d.DisposalCode == "TH00010", ct);
-        if (!hasTH10)
-        {
-            var th10 = new Disposal
-            {
-                DisposalCode = "TH00010",
-                WarehouseId = 1,
-                CreatedBy = 1,
-                DisposalDate = DateTime.Now.AddDays(-1),
-                Reason = "Đề xuất tiêu hủy tự động sinh ra sau khi duyệt cân bằng kiểm kê phiếu KK00088. [Duyệt bởi: Quan Ly (Quản lý phòng khám) | 14/11/2026 · 09:30 | Đồng ý tiêu hủy theo số lượng kiểm kê thực tế.]",
-                Status = "Đã duyệt / Chờ hủy"
-            };
-
-            // Batches: Cam thảo (1: 12g, 11: 4.479g, 12: 5g), Đương quy (2: 4g, 13: 10g)
-            if (await _context.Batches.AnyAsync(b => b.BatchId == 1, ct))
-                th10.DisposalDetails.Add(new DisposalDetail { BatchId = 1, DisposalQuantity = 12m, Notes = "Khớp [Tiêu hủy: 12 g]" });
-            if (await _context.Batches.AnyAsync(b => b.BatchId == 11, ct))
-                th10.DisposalDetails.Add(new DisposalDetail { BatchId = 11, DisposalQuantity = 4.479m, Notes = "Khớp [Tiêu hủy: 4.479 g]" });
-            if (await _context.Batches.AnyAsync(b => b.BatchId == 12, ct))
-                th10.DisposalDetails.Add(new DisposalDetail { BatchId = 12, DisposalQuantity = 5m, Notes = "Khớp [Tiêu hủy: 5 g]" });
-            if (await _context.Batches.AnyAsync(b => b.BatchId == 2, ct))
-                th10.DisposalDetails.Add(new DisposalDetail { BatchId = 2, DisposalQuantity = 4m, Notes = "Khớp [Tiêu hủy: 4 g]" });
-            if (await _context.Batches.AnyAsync(b => b.BatchId == 13, ct))
-                th10.DisposalDetails.Add(new DisposalDetail { BatchId = 13, DisposalQuantity = 10m, Notes = "Khớp [Tiêu hủy: 10 g]" });
-
-            _context.Disposals.Add(th10);
-            await _context.SaveChangesAsync(ct);
-        }
-
-        // Ensure TH00011 exists in database
-        var hasTH11 = await _context.Disposals.AnyAsync(d => d.DisposalCode == "TH00011", ct);
-        if (!hasTH11)
-        {
-            var th11 = new Disposal
-            {
-                DisposalCode = "TH00011",
-                WarehouseId = 1,
-                CreatedBy = 1,
-                DisposalDate = DateTime.Now,
-                Reason = "Đề xuất tiêu hủy tự động sinh ra sau khi duyệt cân bằng kiểm kê phiếu KK00089.",
-                Status = "Chờ quản lý duyệt"
-            };
-
-            // Batches: Phục linh (4: 200g), Hoàng kỳ (5: 200g)
-            if (await _context.Batches.AnyAsync(b => b.BatchId == 4, ct))
-                th11.DisposalDetails.Add(new DisposalDetail { BatchId = 4, DisposalQuantity = 200m, Notes = "Khớp [Tiêu hủy: 200 g]" });
-            if (await _context.Batches.AnyAsync(b => b.BatchId == 5, ct))
-                th11.DisposalDetails.Add(new DisposalDetail { BatchId = 5, DisposalQuantity = 200m, Notes = "Giảm tồn [Tiêu hủy: 200 g]" });
-
-            _context.Disposals.Add(th11);
-            await _context.SaveChangesAsync(ct);
-        }
-
-        // Ensure TH00009 exists in database
-        var hasTH09 = await _context.Disposals.AnyAsync(d => d.DisposalCode == "TH00009", ct);
-        if (!hasTH09)
-        {
-            var th09 = new Disposal
-            {
-                DisposalCode = "TH00009",
-                WarehouseId = 1,
-                CreatedBy = 1,
-                DisposalDate = new DateTime(2026, 10, 21),
-                Reason = "Vị E hết hạn",
-                Status = "Chờ quản lý duyệt"
-            };
-            _context.Disposals.Add(th09);
-            await _context.SaveChangesAsync(ct);
-        }
-
-        // Ensure TH00008 exists in database
-        var hasTH08 = await _context.Disposals.AnyAsync(d => d.DisposalCode == "TH00008", ct);
-        if (!hasTH08)
-        {
-            var th08 = new Disposal
-            {
-                DisposalCode = "TH00008",
-                WarehouseId = 1,
-                CreatedBy = 1,
-                DisposalDate = new DateTime(2026, 10, 20),
-                Reason = "Vị E hư hỏng [Đã tiêu hủy bởi: Trần Văn Bình | 20/10/2026 · 16:00 | Đã hoàn thành tiêu hủy thực tế.]",
-                Status = "Hoàn thành"
-            };
-            _context.Disposals.Add(th08);
-            await _context.SaveChangesAsync(ct);
-        }
     }
 
     private static string StripTags(string? text)

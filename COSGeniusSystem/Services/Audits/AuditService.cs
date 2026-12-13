@@ -17,8 +17,6 @@ public class AuditService : IAuditService
 
     public async Task<List<InventoryAuditDto>> GetAuditsAsync(CancellationToken ct = default)
     {
-        await EnsureSeedAuditsAsync(ct);
-
         var list = await _context.InventoryAudits
             .AsNoTracking()
             .Include(a => a.Warehouse)
@@ -37,8 +35,6 @@ public class AuditService : IAuditService
 
     public async Task<InventoryAuditDto?> GetAuditByIdOrCodeAsync(string idOrCode, CancellationToken ct = default)
     {
-        await EnsureSeedAuditsAsync(ct);
-
         var query = _context.InventoryAudits
             .Include(a => a.Warehouse)
             .Include(a => a.AuditedByNavigation)
@@ -201,8 +197,6 @@ public class AuditService : IAuditService
 
     public async Task<InventoryAuditDto> CreateAuditAsync(CreateAuditRequest request, int currentUserId = 0, CancellationToken ct = default)
     {
-        await EnsureSeedAuditsAsync(ct);
-
         int auditorId = await ResolveAuditorIdAsync(request, currentUserId, ct);
 
         int warehouseId = request.WarehouseId;
@@ -532,79 +526,6 @@ public class AuditService : IAuditService
             DiscrepancyItems = discrepancyCount,
             Details = details
         };
-    }
-
-    private async Task EnsureSeedAuditsAsync(CancellationToken ct)
-    {
-        if (await _context.InventoryAudits.AnyAsync(ct))
-            return;
-
-        var warehouse = await _context.Warehouses.FirstOrDefaultAsync(ct);
-        if (warehouse == null) return;
-
-        var user = await _context.Users.FirstOrDefaultAsync(u => u.UserId == 1006, ct)
-            ?? await _context.Users.FirstOrDefaultAsync(ct);
-        if (user == null) return;
-
-        var batches = await _context.Batches.Include(b => b.Herb).Take(4).ToListAsync(ct);
-        if (batches.Count == 0) return;
-
-        // Seed KK00008 (Chờ duyệt / Đang đếm)
-        var audit8 = new InventoryAudit
-        {
-            AuditCode = "KK00008",
-            WarehouseId = warehouse.WarehouseId,
-            AuditedBy = user.UserId,
-            AuditDate = new DateTime(2026, 10, 21, 8, 0, 0, DateTimeKind.Utc),
-            Status = "Chờ duyệt",
-            Note = "Thông tin đối chiếu thực tế"
-        };
-        _context.InventoryAudits.Add(audit8);
-        await _context.SaveChangesAsync(ct);
-
-        for (int i = 0; i < batches.Count; i++)
-        {
-            var b = batches[i];
-            decimal actual = b.CurrentQuantity;
-            if (i == 0) actual = Math.Max(0, b.CurrentQuantity - 0.05m); // diff -0.05
-            if (i == 2) actual = b.CurrentQuantity + 0.01m; // diff +0.01
-
-            _context.AuditDetails.Add(new AuditDetail
-            {
-                AuditId = audit8.AuditId,
-                BatchId = b.BatchId,
-                SystemQuantity = b.CurrentQuantity,
-                ActualQuantity = actual,
-                Reason = i == 0 ? "Hao hụt bay hơi tự nhiên" : null
-            });
-        }
-
-        // Seed KK00007 (Đã duyệt)
-        var audit7 = new InventoryAudit
-        {
-            AuditCode = "KK00007",
-            WarehouseId = warehouse.WarehouseId,
-            AuditedBy = user.UserId,
-            AuditDate = new DateTime(2026, 10, 1, 8, 0, 0, DateTimeKind.Utc),
-            Status = "Đã duyệt",
-            Note = "Kiểm kê định kỳ đầu tháng 10/2026 | [Quản lý duyệt]: Đã đối soát khớp đúng thực tế"
-        };
-        _context.InventoryAudits.Add(audit7);
-        await _context.SaveChangesAsync(ct);
-
-        foreach (var b in batches)
-        {
-            _context.AuditDetails.Add(new AuditDetail
-            {
-                AuditId = audit7.AuditId,
-                BatchId = b.BatchId,
-                SystemQuantity = b.CurrentQuantity,
-                ActualQuantity = b.CurrentQuantity,
-                Reason = null
-            });
-        }
-
-        await _context.SaveChangesAsync(ct);
     }
 }
 
