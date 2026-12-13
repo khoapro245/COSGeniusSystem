@@ -159,7 +159,7 @@ public sealed class TreatmentPlanMainFunctionTests : ClinicalOrderTestSupport
     public async Task ConfirmPlanAsync_ValidPlan_ConfirmsWithoutCreatingSessions()
     {
         using var s = await Scope.CreateAsync(); var plan = await s.PlanAsync();
-        var result = await s.Api.ConfirmPlanAsync(DoctorActor(), 1, 1, new VersionRequest { RowVersion = plan.RowVersion }, default);
+        var result = await s.Api.ConfirmPlanAsync(DoctorActor(), 1, 1, new ConfirmTreatmentPlanRequest { RowVersion = plan.RowVersion }, default);
         Assert.Equal("CONFIRMED", result.Status); Assert.NotNull(result.ConfirmedAt);
         s.Db.ChangeTracker.Clear();
         Assert.Equal("CONFIRMED", (await s.Db.TreatmentPlans.SingleAsync()).Status);
@@ -176,7 +176,7 @@ public sealed class TreatmentPlanMainFunctionTests : ClinicalOrderTestSupport
         using var s = await Scope.CreateAsync(); var plan = await s.PlanAsync(withItems: false);
         var before = await s.OrdersSnapshotAsync();
         await Assert.ThrowsAsync<BadRequestException>(() => s.Api.ConfirmPlanAsync(DoctorActor(), 1, 1,
-            new VersionRequest { RowVersion = plan.RowVersion }, default));
+            new ConfirmTreatmentPlanRequest { RowVersion = plan.RowVersion }, default));
         Assert.Equal(before, await s.OrdersSnapshotAsync());
         s.Db.ChangeTracker.Clear();
         Assert.Equal("DRAFT", (await s.Db.TreatmentPlans.SingleAsync()).Status);
@@ -190,7 +190,7 @@ public sealed class TreatmentPlanMainFunctionTests : ClinicalOrderTestSupport
     public async Task ConfirmPlanAsync_AlreadyConfirmed_IsIdempotent()
     {
         using var s = await Scope.CreateAsync(); var plan = await s.PlanAsync();
-        var request = new VersionRequest { RowVersion = plan.RowVersion };
+        var request = new ConfirmTreatmentPlanRequest { RowVersion = plan.RowVersion };
         var first = await s.Api.ConfirmPlanAsync(DoctorActor(), 1, 1, request, default);
         var second = await s.Api.ConfirmPlanAsync(DoctorActor(), 1, 1, request, default);
         Assert.Equal(first.ConfirmedAt, second.ConfirmedAt); Assert.False(await s.Db.TreatmentSessions.AnyAsync());
@@ -206,7 +206,7 @@ public sealed class TreatmentPlanMainFunctionTests : ClinicalOrderTestSupport
         using var s = await Scope.CreateAsync(); var plan = await s.PlanAsync();
         var before = await s.OrdersSnapshotAsync();
         await Assert.ThrowsAsync<ConflictException>(() => s.Api.ConfirmPlanAsync(DoctorActor(), 1, 1,
-            new VersionRequest { RowVersion = Stale(plan.RowVersion) }, default));
+            new ConfirmTreatmentPlanRequest { RowVersion = Stale(plan.RowVersion) }, default));
         Assert.Equal(before, await s.OrdersSnapshotAsync());
     }
 

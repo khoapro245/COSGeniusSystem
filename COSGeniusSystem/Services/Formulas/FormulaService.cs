@@ -130,8 +130,26 @@ public class FormulaService : IFormulaService
         else
         {
             var prefix = isManager ? "CT" : "DX";
-            var maxId = await _db.HerbalFormulas.MaxAsync(f => (int?)f.HerbalFormulaId, ct) ?? 0;
-            formulaCode = $"{prefix}{(maxId + 1):D5}";
+            var existingCodes = await _db.HerbalFormulas
+                .Where(f => f.FormulaCode.StartsWith(prefix))
+                .Select(f => f.FormulaCode)
+                .ToListAsync(ct);
+
+            var nextNumber = 1;
+            foreach (var code in existingCodes)
+            {
+                if (code.Length > prefix.Length && int.TryParse(code[prefix.Length..], out var num) && num >= nextNumber)
+                {
+                    nextNumber = num + 1;
+                }
+            }
+
+            do
+            {
+                formulaCode = $"{prefix}{nextNumber:D5}";
+                nextNumber++;
+            }
+            while (await _db.HerbalFormulas.AnyAsync(f => f.FormulaCode == formulaCode, ct));
         }
 
         var status = isManager ? "APPROVED" : "PENDING";
@@ -151,6 +169,7 @@ public class FormulaService : IFormulaService
         if (!string.IsNullOrWhiteSpace(request.ProposalReason))
             reviewNote += $"[REASON:{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(request.ProposalReason.Trim()))}]";
 
+        var now = DateTime.UtcNow;
         var formula = new HerbalFormula
         {
             FormulaCode = formulaCode,
@@ -159,12 +178,12 @@ public class FormulaService : IFormulaService
             IntendedUse = request.IntendedUse,
             Status = status,
             ProposedByDoctorId = doctor.DoctorId,
-            SubmittedAt = isManager ? null : DateTime.UtcNow,
+            SubmittedAt = now,
             ReviewedBy = isManager ? userId : null,
-            ReviewedAt = isManager ? DateTime.UtcNow : null,
+            ReviewedAt = isManager ? now : null,
             ReviewNote = reviewNote,
             IsActive = true,
-            CreatedAt = DateTime.UtcNow,
+            CreatedAt = now,
         };
 
         if (request.Items != null && request.Items.Count > 0)

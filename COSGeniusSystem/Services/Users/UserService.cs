@@ -158,6 +158,10 @@ public class UserService : IUserService
                 return (null, $"Email '{request.Email}' belongs to another account.");
         }
 
+        var adminProtectionError = await ValidateAdminProtectionAsync(user, request.IsActive, request.RoleCode, ct);
+        if (adminProtectionError is not null)
+            return (null, adminProtectionError);
+
         user.FullName = request.FullName.Trim();
         user.Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim().ToLower();
         user.Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
@@ -194,11 +198,19 @@ public class UserService : IUserService
         if (id == currentUserId)
             return (false, true, "You cannot disable your own currently signed-in administrator account.");
 
-        var user = await _context.Users.FirstOrDefaultAsync(u => u.UserId == id, ct);
+        var user = await _context.Users
+            .Include(u => u.UserRoles)
+                .ThenInclude(ur => ur.Role)
+            .FirstOrDefaultAsync(u => u.UserId == id, ct);
         if (user is null)
             return (false, false, "User was not found.");
 
-        user.IsActive = !user.IsActive;
+        var nextIsActive = !user.IsActive;
+        var adminProtectionError = await ValidateAdminProtectionAsync(user, nextIsActive, null, ct);
+        if (adminProtectionError is not null)
+            return (false, user.IsActive, adminProtectionError);
+
+        user.IsActive = nextIsActive;
         await _context.SaveChangesAsync(ct);
 
         return (true, user.IsActive, null);
@@ -217,6 +229,45 @@ public class UserService : IUserService
                 Description = r.Description
             })
             .ToListAsync(ct);
+    }
+
+    private static bool IsDefaultAdmin(User user)
+        => string.Equals(user.Username, "admin", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAdminUser(User user)
+        => user.UserRoles.Any(ur => ur.Role != null && string.Equals(ur.Role.RoleCode, "ADMIN", StringComparison.OrdinalIgnoreCase));
+
+    private async Task<string?> ValidateAdminProtectionAsync(
+        User user,
+        bool targetIsActive,
+        string? targetRoleCode,
+        CancellationToken ct)
+    {
+        var isDemoting = !string.IsNullOrWhiteSpace(targetRoleCode)
+            && !string.Equals(targetRoleCode.Trim(), "ADMIN", StringComparison.OrdinalIgnoreCase);
+
+        if (IsDefaultAdmin(user))
+        {
+            if (!targetIsActive)
+                return "Cannot disable the default administrator account.";
+
+            if (isDemoting)
+                return "Cannot change the role of the default administrator account.";
+        }
+
+        if (IsAdminUser(user) && user.IsActive && (!targetIsActive || isDemoting))
+        {
+            var otherActiveAdmins = await _context.Users.CountAsync(
+                u => u.UserId != user.UserId
+                     && u.IsActive
+                     && u.UserRoles.Any(ur => ur.Role != null && ur.Role.RoleCode.ToUpper() == "ADMIN"),
+                ct);
+
+            if (otherActiveAdmins == 0)
+                return "Cannot disable or demote the last active administrator account. The system must keep at least one active admin.";
+        }
+
+        return null;
     }
 
     private static UserResponseDto ToDto(User u)
