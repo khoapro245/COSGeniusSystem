@@ -115,6 +115,9 @@ public class HerbService : IHerbService
     public async Task<(HerbResponseDto? Dto, string? ErrorMessage)> CreateHerbAsync(
         CreateHerbRequest request)
     {
+        if (request.Unit is not ("g" or "kg"))
+            return (null, "Unit must be g or kg.");
+
         // Validation: StandardPrice phải > 0
         if (request.StandardPrice <= 0)
             return (null, "Standard price must be greater than 0.");
@@ -153,6 +156,10 @@ public class HerbService : IHerbService
         if (entity is null)
             return (null, null); // null Dto → 404 ở Controller
 
+        // Unit determines how every batch balance and stock movement is interpreted.
+        if (entity.Unit != request.Unit)
+            return (null, "Đơn vị tồn kho không thể đổi sau khi tạo vị thuốc. Cần quy trình chuyển đổi tồn và lịch sử có kiểm soát.");
+
         // Validation: StandardPrice phải > 0
         if (request.StandardPrice <= 0)
             return (null, "Standard price must be greater than 0.");
@@ -167,10 +174,6 @@ public class HerbService : IHerbService
 
         entity.CommonName = request.CommonName;
         entity.ScientificName = request.ScientificName;
-        // Changing this label would reinterpret existing batch balances and history.
-        if (entity.Unit != request.Unit && await _context.Batches.AnyAsync(b => b.HerbId == id))
-            return (null, "The unit cannot be changed when the herb has existing batches. A reconciled data conversion process is required.");
-        entity.Unit = request.Unit;
         entity.TasteProperties = request.TasteProperties;
         entity.StandardPrice = request.StandardPrice;
         entity.MinThreshold = request.MinThreshold;

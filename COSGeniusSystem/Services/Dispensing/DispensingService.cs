@@ -118,11 +118,13 @@ public class DispensingService : IDispensingService
 
         // Lấy tồn kho hiện tại theo từng HerbId từ bảng Batch
         var today = DateOnly.FromDateTime(DateTime.Today);
-        var stocks = await _db.Batches
+        var stockBatches = await _db.Batches
             .Where(b => herbIds.Contains(b.HerbId) && (b.Status == "ACTIVE" || b.Status == "Đạt chuẩn") && b.ExpiryDate >= today)
+            .Select(b => new { b.HerbId, b.CurrentQuantity, b.Herb.Unit })
+            .ToListAsync(ct);
+        var stocks = stockBatches
             .GroupBy(b => b.HerbId)
-            .Select(g => new { HerbId = g.Key, StockQuantity = g.Sum(x => x.CurrentQuantity) })
-            .ToDictionaryAsync(x => x.HerbId, x => x.StockQuantity, ct);
+            .ToDictionary(g => g.Key, g => g.Sum(b => b.Unit == "kg" ? b.CurrentQuantity : b.Unit == "g" ? b.CurrentQuantity / 1000m : 0m));
 
         var herbDict = new Dictionary<int, AggregateHerbCheckDto>();
 
@@ -436,6 +438,7 @@ public class DispensingService : IDispensingService
                 // Tự động FEFO: lấy lô theo từng vị thuốc trong đơn
                 var herbIds = rx.HerbalPrescriptionDetails.Select(d => d.HerbId).Distinct().ToList();
                 var candidateBatches = await _db.Batches
+                    .Include(b => b.Herb)
                     .Where(b => herbIds.Contains(b.HerbId)
                         && (warehouseId == null || b.WarehouseId == warehouseId)
                         && (b.Status == "ACTIVE" || b.Status == "Đạt chuẩn")
@@ -453,7 +456,7 @@ public class DispensingService : IDispensingService
                     foreach (var b in candidateBatches.Where(x => x.HerbId == det.HerbId))
                     {
                         if (need <= 0) break;
-                        var avail = b.CurrentQuantity * 1000m;
+                        var avail = b.Herb.Unit == "kg" ? b.CurrentQuantity * 1000m : b.Herb.Unit == "g" ? b.CurrentQuantity : 0m;
                         if (avail <= 0) continue;
                         var take = Math.Min(need, avail);
                         allocs.Add((b.BatchId, take));
@@ -474,11 +477,11 @@ public class DispensingService : IDispensingService
                     if (!batches.TryGetValue(batchId, out var batch))
                         throw new NotFoundException($"Lô hàng #{batchId} không tồn tại.");
 
-                    var qtyKg = qtyGrams / 1000m;
-                    if (batch.CurrentQuantity < qtyKg)
-                        throw new ConflictException($"Lô {batch.BatchNumber} không đủ tồn (cần {qtyKg:F3} kg, còn {batch.CurrentQuantity:F3} kg).");
+                    var storageQuantity = batch.Herb.Unit == "kg" ? qtyGrams / 1000m : batch.Herb.Unit == "g" ? qtyGrams : throw new ConflictException($"Đơn vị tồn kho của vị thuốc {batch.Herb.CommonName} không được hỗ trợ.");
+                    if (batch.CurrentQuantity < storageQuantity)
+                        throw new ConflictException($"Lô {batch.BatchNumber} không đủ tồn kho.");
 
-                    batch.CurrentQuantity -= qtyKg;
+                    batch.CurrentQuantity -= storageQuantity;
 
                     if (rx.MedicineDispense != null)
                     {
@@ -585,6 +588,7 @@ public class DispensingService : IDispensingService
         var today = DateOnly.FromDateTime(DateTime.Today);
 
         var batches = await _db.Batches
+            .Include(b => b.Herb)
             .Include(b => b.StorageLocation)
             .Where(b => herbIds.Contains(b.HerbId) && b.WarehouseId == slip.WarehouseId && (b.Status == "ACTIVE" || b.Status == "Đạt chuẩn") && b.ExpiryDate >= today && b.CurrentQuantity > 0)
             .OrderBy(b => b.ExpiryDate)
@@ -605,7 +609,7 @@ public class DispensingService : IDispensingService
 
             foreach (var b in candidateBatches)
             {
-                var availGrams = b.CurrentQuantity * 1000m; // quy đổi kg sang g
+                var availGrams = b.Herb.Unit == "kg" ? b.CurrentQuantity * 1000m : b.Herb.Unit == "g" ? b.CurrentQuantity : 0m; // đổi đơn vị lưu kho sang gram
                 if (availGrams <= 0) continue;
 
                 var allocGrams = Math.Min(remainingGrams, availGrams);
@@ -677,6 +681,7 @@ public class DispensingService : IDispensingService
 
         var batchIds = allocations.Select(a => a.BatchId).Distinct().ToList();
         var batches = await _db.Batches
+            .Include(b => b.Herb)
             .Where(b => batchIds.Contains(b.BatchId))
             .ToDictionaryAsync(b => b.BatchId, ct);
 
@@ -686,11 +691,11 @@ public class DispensingService : IDispensingService
             if (!batches.TryGetValue(item.BatchId, out var batch))
                 throw new NotFoundException($"Lô hàng #{item.BatchId} không tồn tại.");
 
-            var qtyKg = item.QuantityGrams / 1000m;
-            if (batch.CurrentQuantity < qtyKg)
-                throw new ConflictException($"Lô hàng {batch.BatchNumber} không đủ số lượng tồn (Yêu cầu: {qtyKg}kg, Hiện có: {batch.CurrentQuantity}kg).");
+            var storageQuantity = batch.Herb.Unit == "kg" ? item.QuantityGrams / 1000m : batch.Herb.Unit == "g" ? item.QuantityGrams : throw new ConflictException($"Đơn vị tồn kho của vị thuốc {batch.Herb.CommonName} không được hỗ trợ.");
+            if (batch.CurrentQuantity < storageQuantity)
+                throw new ConflictException($"Lô hàng {batch.BatchNumber} không đủ số lượng tồn.");
 
-            batch.CurrentQuantity -= qtyKg;
+            batch.CurrentQuantity -= storageQuantity;
 
             var dispenseDetail = new DispenseDetail
             {

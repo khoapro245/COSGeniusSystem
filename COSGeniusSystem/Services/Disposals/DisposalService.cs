@@ -278,7 +278,7 @@ public class DisposalService : IDisposalService
                 HerbCode = d.Batch?.Herb?.HerbCode ?? string.Empty,
                 HerbName = d.Batch?.Herb?.CommonName ?? "Dược liệu",
                 Unit = d.Batch?.Herb?.Unit ?? "g",
-                Location = d.Batch?.Warehouse?.WarehouseName ?? "Kho Dược liệu",
+                Location = d.Batch?.Location ?? d.Batch?.Warehouse?.WarehouseName ?? "Kho Dược liệu",
                 CurrentStock = d.Batch?.CurrentQuantity ?? 0m,
                 DisposalQuantity = d.DisposalQuantity,
                 ExpiryDate = d.Batch?.ExpiryDate.ToString("dd/MM/yyyy"),
