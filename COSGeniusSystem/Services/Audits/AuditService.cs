@@ -26,6 +26,9 @@ public class AuditService : IAuditService
             .Include(a => a.AuditDetails)
                 .ThenInclude(d => d.Batch)
                     .ThenInclude(b => b.Herb)
+            .Include(a => a.AuditDetails)
+                .ThenInclude(d => d.Batch)
+                    .ThenInclude(b => b.StorageLocation)
             .OrderByDescending(a => a.AuditId)
             .ThenByDescending(a => a.AuditDate)
             .ToListAsync(ct);
@@ -35,7 +38,7 @@ public class AuditService : IAuditService
 
     public async Task<InventoryAuditDto?> GetAuditByIdOrCodeAsync(string idOrCode, CancellationToken ct = default)
     {
-        var query = _context.InventoryAudits
+        IQueryable<InventoryAudit> query = _context.InventoryAudits
             .Include(a => a.Warehouse)
             .Include(a => a.AuditedByNavigation)
                 .ThenInclude(u => u.UserRoles)
@@ -433,7 +436,7 @@ public class AuditService : IAuditService
 
     private async Task<InventoryAudit?> FindAuditEntityAsync(string idOrCode, CancellationToken ct)
     {
-        var query = _context.InventoryAudits
+        IQueryable<InventoryAudit> query = _context.InventoryAudits
             .Include(a => a.Warehouse)
             .Include(a => a.AuditedByNavigation)
                 .ThenInclude(u => u.UserRoles)
@@ -441,6 +444,11 @@ public class AuditService : IAuditService
             .Include(a => a.AuditDetails)
                 .ThenInclude(d => d.Batch)
                     .ThenInclude(b => b.Herb);
+
+        query = query
+            .Include(a => a.AuditDetails)
+                .ThenInclude(d => d.Batch)
+                    .ThenInclude(b => b.StorageLocation);
 
         if (int.TryParse(idOrCode, out int id))
         {
@@ -475,7 +483,8 @@ public class AuditService : IAuditService
                 HerbCode = d.Batch?.Herb?.HerbCode ?? "VT000",
                 HerbName = d.Batch?.Herb?.CommonName ?? "Vị thuốc",
                 Unit = d.Batch?.Herb?.Unit ?? "kg",
-                Location = a.Warehouse?.WarehouseName ?? "Kho Dược liệu trung tâm",
+                // Use the same location shown for the imported batch on its receipt.
+                Location = d.Batch?.StorageLocation?.Code ?? d.Batch?.Location ?? string.Empty,
                 SystemQuantity = d.SystemQuantity,
                 ActualQuantity = d.ActualQuantity,
                 Discrepancy = disc,
