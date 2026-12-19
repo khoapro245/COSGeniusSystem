@@ -314,6 +314,7 @@ public class SupplierReturnService : ISupplierReturnService
 
             if (batch != null)
             {
+                await AuditInventoryLock.EnsureHerbsAvailableAsync(_context, new[] { batch.HerbId }, ct);
                 d.BatchId = batch.BatchId;
                 batch.CurrentQuantity = Math.Max(0, batch.CurrentQuantity - d.ReturnQuantity);
             }

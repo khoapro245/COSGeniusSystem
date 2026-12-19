@@ -424,6 +424,14 @@ public class DispensingService : IDispensingService
 
         if (!stockAlreadyDeducted)
         {
+            await AuditInventoryLock.EnsureHerbsAvailableAsync(
+                _db,
+                rx.HerbalPrescriptionDetails.Select(detail => detail.HerbId),
+                ct);
+        }
+
+        if (!stockAlreadyDeducted)
+        {
             // Lấy danh sách phân bổ lô: ưu tiên request của frontend, fallback sang FEFO tự động
             List<(int BatchId, decimal QuantityGrams)> allocs;
 
@@ -684,6 +692,8 @@ public class DispensingService : IDispensingService
             .Include(b => b.Herb)
             .Where(b => batchIds.Contains(b.BatchId))
             .ToDictionaryAsync(b => b.BatchId, ct);
+
+        await AuditInventoryLock.EnsureHerbsAvailableAsync(_db, batches.Values.Select(batch => batch.HerbId), ct);
 
         // Trừ tồn kho và ghi nhận DispenseDetail
         foreach (var item in allocations)

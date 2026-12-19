@@ -34,6 +34,7 @@ public sealed class HerbalistWarehouseService(ApplicationDbContext db) : IHerbal
         var ids = input.Allocations.Select(a => a.BatchId).ToArray();
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
         var batches = await db.Batches.Include(b => b.StorageLocation).Include(b => b.Herb).Include(b => b.Warehouse).Where(b => ids.Contains(b.BatchId)).ToDictionaryAsync(b => b.BatchId, ct);
+        await COSGeniusSystem.Services.AuditInventoryLock.EnsureHerbsAvailableAsync(db, batches.Values.Select(batch => batch.HerbId), ct);
         if (batches.Count != ids.Length || batches.Values.Any(b => b.WarehouseId != r.WarehouseId || b.StorageLocation == null || !b.StorageLocation.IsActive || b.StorageLocation.WarehouseId != r.WarehouseId || !b.Herb.IsActive || !HerbalistWorkflowRules.SupportsStockUnit(b.Herb.Unit) || !b.Warehouse.IsActive || b.ExpiryDate < today || b.Status != "Đạt chuẩn")) return Outcome(WarehouseMutationOutcome.Conflict, "A batch is invalid, expired, locked, or uses a stock unit other than g or kg.");
         var pendingDisposal = await db.DisposalDetails.AsNoTracking()
             .Where(d => ids.Contains(d.BatchId) && d.Disposal.Status == "Đã duyệt / Chờ hủy")

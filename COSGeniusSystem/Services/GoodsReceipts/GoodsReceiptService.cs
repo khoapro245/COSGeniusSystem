@@ -101,6 +101,8 @@ public class GoodsReceiptService : IGoodsReceiptService
                 "A purchase order is required to create a goods receipt.");
         }
 
+        await AuditInventoryLock.EnsureHerbsAvailableAsync(_context, request.Items.Select(item => item.HerbId), ct);
+
         var today = DateOnly.FromDateTime(DateTime.Today);
 
         // Server Validation: HSD > Ngày hiện tại, Số lượng > 0, Mã lô là bắt buộc nhập
@@ -368,6 +370,11 @@ public class GoodsReceiptService : IGoodsReceiptService
 
         if (request.IsApproved)
         {
+            await AuditInventoryLock.EnsureHerbsAvailableAsync(
+                _context,
+                receipt.ReceiptDetails.Where(detail => detail.Batch != null).Select(detail => detail.Batch.HerbId),
+                ct);
+
             // === LOGIC DUYỆT (PUTAWAY): CỘNG SỐ LƯỢNG THUỐC VÀO KHO LƯU TRỮ THEO TỪNG LÔ ===
             receipt.Status = GoodsReceiptStatusConstants.Approved;
             if (!string.IsNullOrWhiteSpace(request.ManagerNote))
