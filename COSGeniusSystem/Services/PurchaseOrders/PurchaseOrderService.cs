@@ -357,7 +357,7 @@ public class PurchaseOrderService : IPurchaseOrderService
                 HerbId = d.HerbId,
                 HerbCode = d.Herb?.HerbCode ?? $"VT{d.HerbId:D5}",
                 HerbName = d.Herb?.CommonName ?? "Vị thuốc",
-                Unit = "kg",
+                Unit = string.IsNullOrWhiteSpace(d.Herb?.Unit) ? "g" : d.Herb.Unit,
                 OrderQuantity = d.OrderQuantity,
                 ReceivedQuantity = receivedForHerb,
                 RemainingQuantity = remaining,

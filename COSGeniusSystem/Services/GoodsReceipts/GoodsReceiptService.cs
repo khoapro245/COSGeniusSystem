@@ -603,6 +603,7 @@ public class GoodsReceiptService : IGoodsReceiptService
             HerbId = d.Batch?.HerbId ?? 0,
             HerbCode = d.Batch?.Herb?.HerbCode ?? $"VT{d.Batch?.HerbId:D5}",
             HerbName = d.Batch?.Herb?.CommonName ?? "Vị thuốc",
+            Unit = string.IsNullOrWhiteSpace(d.Batch?.Herb?.Unit) ? "g" : d.Batch.Herb.Unit,
             SupplierBatchCode = !string.IsNullOrWhiteSpace(d.Batch?.SupplierBatchCode) ? d.Batch.SupplierBatchCode : d.Batch?.BatchNumber,
             ExpiryDate = d.Batch?.ExpiryDate ?? DateOnly.FromDateTime(DateTime.Today.AddYears(1)),
             Quantity = d.Quantity,
@@ -618,7 +619,10 @@ public class GoodsReceiptService : IGoodsReceiptService
         }).ToList();
         // [hieppm] End: Lấy batchCode và location từ Database
 
-        decimal totalQty = details.Sum(d => d.Quantity);
+        decimal totalQty = details.Sum(d =>
+            string.Equals(d.Unit, "kg", StringComparison.OrdinalIgnoreCase)
+                ? d.Quantity * 1000m
+                : d.Quantity);
 
         return new GoodsReceiptDto
         {

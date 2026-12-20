@@ -20,6 +20,7 @@ public class ReceiptDetailDto
     public int HerbId { get; set; }
     public string HerbCode { get; set; } = string.Empty;
     public string HerbName { get; set; } = string.Empty;
+    public string Unit { get; set; } = "g";
     public string? SupplierBatchCode { get; set; }
     public DateOnly ExpiryDate { get; set; }
     public decimal Quantity { get; set; }
