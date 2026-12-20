@@ -29,7 +29,7 @@ public partial class ApplicationDbContext
   modelBuilder.Entity<MedicineDispense>().ToTable("MedicineDispense",t=>t.UseSqlOutputClause(false));
   modelBuilder.Entity<MedicineDispense>().Property(x=>x.HerbOutboundId).HasColumnName("HerbOutboundID");
   modelBuilder.Entity<WarehouseStorageLocation>(e=>{
-      e.ToTable("WarehouseStorageLocation");
+      e.ToTable("WarehouseStorageLocation", t => t.UseSqlOutputClause(false));
       e.HasKey(x=>x.Id);
       e.Property(x=>x.Code).HasMaxLength(100);
       // [hieppm] Start: Cấu hình MaxCapacityGrams và StorageType

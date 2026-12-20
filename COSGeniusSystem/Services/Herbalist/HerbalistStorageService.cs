@@ -1,4 +1,4 @@
-﻿using System.Data;
+using System.Data;
 using COSGeniusSystem.Data;
 using COSGeniusSystem.Models;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +11,9 @@ public record HerbalistStorageResult(HerbalistStorageOutcome Outcome, string Mes
 public interface IHerbalistStorageService
 {
     Task<HerbalistStorageResult> ListAsync(int warehouseId, CancellationToken ct);
-    Task<HerbalistStorageResult> CreateAsync(int warehouseId, string code, CancellationToken ct);
+    Task<HerbalistStorageResult> CreateAsync(int warehouseId, string code, decimal maxCapacityGrams, string storageType, bool isActive, CancellationToken ct);
+    Task<HerbalistStorageResult> UpdateAsync(int id, int warehouseId, string code, decimal maxCapacityGrams, string storageType, bool isActive, CancellationToken ct);
+    Task<HerbalistStorageResult> DeleteAsync(int id, CancellationToken ct);
     Task<HerbalistStorageResult> AssignAsync(int batchId, int storageLocationId, CancellationToken ct);
 }
 
@@ -20,15 +22,63 @@ public sealed class HerbalistStorageService(ApplicationDbContext db) : IHerbalis
     public async Task<HerbalistStorageResult> ListAsync(int warehouseId, CancellationToken ct) =>
         new(HerbalistStorageOutcome.Success, "Thành công.", await db.WarehouseStorageLocations.AsNoTracking().Where(x => x.WarehouseId == warehouseId).OrderBy(x => x.Code).ToListAsync(ct));
 
-    public async Task<HerbalistStorageResult> CreateAsync(int warehouseId, string code, CancellationToken ct)
+    public async Task<HerbalistStorageResult> CreateAsync(int warehouseId, string code, decimal maxCapacityGrams, string storageType, bool isActive, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(code) || !await db.Warehouses.AnyAsync(x => x.WarehouseId == warehouseId && x.IsActive, ct))
-            return new(HerbalistStorageOutcome.Invalid, "Invalid warehouse or shelf/bin code.");
-        var location = new WarehouseStorageLocation { WarehouseId = warehouseId, Code = code.Trim() };
+        var normalizedType = string.IsNullOrWhiteSpace(storageType) ? "STANDARD" : storageType.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(code) || maxCapacityGrams <= 0 || (normalizedType != "STANDARD" && normalizedType != "COLD") || !await db.Warehouses.AnyAsync(x => x.WarehouseId == warehouseId && x.IsActive, ct))
+            return new(HerbalistStorageOutcome.Invalid, "Thông tin kho, mã kệ, sức chứa hoặc loại bảo quản không hợp lệ.");
+        var location = new WarehouseStorageLocation
+        {
+            WarehouseId = warehouseId,
+            Code = code.Trim(),
+            MaxCapacityGrams = maxCapacityGrams,
+            StorageType = normalizedType,
+            IsActive = isActive
+        };
         db.WarehouseStorageLocations.Add(location);
         try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateException) { return new(HerbalistStorageOutcome.Conflict, "The location code already exists in this warehouse."); }
-        return new(HerbalistStorageOutcome.Created, "Đã tạo vị trí.", new { location.Id, location.Code, location.WarehouseId });
+        catch (DbUpdateException ex) { return new(HerbalistStorageOutcome.Conflict, $"Không thể lưu kệ: {ex.GetBaseException().Message}"); }
+        catch (Exception ex) { return new(HerbalistStorageOutcome.Invalid, $"Lỗi hệ thống: {ex.GetBaseException().Message}"); }
+        return new(HerbalistStorageOutcome.Created, "Đã tạo vị trí kệ.", location);
+    }
+
+    public async Task<HerbalistStorageResult> UpdateAsync(int id, int warehouseId, string code, decimal maxCapacityGrams, string storageType, bool isActive, CancellationToken ct)
+    {
+        var location = await db.WarehouseStorageLocations.SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (location == null) return new(HerbalistStorageOutcome.NotFound, "Không tìm thấy vị trí kệ.");
+
+        var normalizedType = string.IsNullOrWhiteSpace(storageType) ? "STANDARD" : storageType.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(code) || maxCapacityGrams <= 0 || (normalizedType != "STANDARD" && normalizedType != "COLD") || !await db.Warehouses.AnyAsync(x => x.WarehouseId == warehouseId && x.IsActive, ct))
+            return new(HerbalistStorageOutcome.Invalid, "Thông tin kho, mã kệ, sức chứa hoặc loại bảo quản không hợp lệ.");
+
+        location.WarehouseId = warehouseId;
+        location.Code = code.Trim();
+        location.MaxCapacityGrams = maxCapacityGrams;
+        location.StorageType = normalizedType;
+        location.IsActive = isActive;
+
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) { return new(HerbalistStorageOutcome.Conflict, $"Không thể lưu kệ: {ex.GetBaseException().Message}"); }
+        catch (Exception ex) { return new(HerbalistStorageOutcome.Invalid, $"Lỗi hệ thống: {ex.GetBaseException().Message}"); }
+        return new(HerbalistStorageOutcome.Success, "Đã cập nhật vị trí kệ.", location);
+    }
+
+    public async Task<HerbalistStorageResult> DeleteAsync(int id, CancellationToken ct)
+    {
+        var location = await db.WarehouseStorageLocations.SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (location == null) return new(HerbalistStorageOutcome.NotFound, "Không tìm thấy vị trí kệ.");
+
+        bool hasBatches = await db.Batches.AnyAsync(b => b.StorageLocationId == id, ct);
+        if (hasBatches)
+        {
+            location.IsActive = false;
+            await db.SaveChangesAsync(ct);
+            return new(HerbalistStorageOutcome.Success, "Kệ đã có lô hàng liên kết nên được chuyển sang trạng thái Ngừng hoạt động.", location);
+        }
+
+        db.WarehouseStorageLocations.Remove(location);
+        await db.SaveChangesAsync(ct);
+        return new(HerbalistStorageOutcome.Success, "Đã xóa vị trí kệ.", new { id });
     }
 
     public async Task<HerbalistStorageResult> AssignAsync(int batchId, int storageLocationId, CancellationToken ct)
