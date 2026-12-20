@@ -159,11 +159,6 @@ public class DisposalService : IDisposalService
             .FirstOrDefaultAsync(d => (isNumeric && d.DisposalId == id) || d.DisposalCode == idOrCode, ct)
             ?? throw new NotFoundException($"Disposal '{idOrCode}' was not found.");
 
-        await AuditInventoryLock.EnsureHerbsAvailableAsync(
-            _context,
-            item.DisposalDetails.Where(detail => detail.Batch != null).Select(detail => detail.Batch.HerbId),
-            ct);
-
         item.Status = "Hoàn thành";
         var nowStr = DateTime.Now.ToString("dd/MM/yyyy · HH:mm");
         var executor = !string.IsNullOrWhiteSpace(request.ExecutorName) ? request.ExecutorName : "Nhân viên kho";
