@@ -11,6 +11,7 @@ public class SupplierReturnDetailDto
     public int? HerbId { get; set; }
     public string? HerbCode { get; set; }
     public string HerbName { get; set; } = null!;
+    public string Unit { get; set; } = "g";
     public string? SupplierBatchCode { get; set; }
     public string? ExpiryDate { get; set; }
     public decimal AvailableQuantity { get; set; }

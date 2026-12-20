@@ -313,7 +313,7 @@ public sealed class HerbMainFunctionTests
         var (dto, error) = await new HerbService(db).UpdateHerbAsync(1, request);
 
         Assert.Null(dto);
-        Assert.Equal("The unit cannot be changed when the herb has existing batches. A reconciled data conversion process is required.", error);
+        Assert.Equal("Không thể đổi đơn vị quy chuẩn vì vị thuốc đã phát sinh giao dịch. Bạn vẫn có thể chọn g hoặc kg khi nhập chứng từ.", error);
         Assert.Equal(before, await SavedStateAsync(db));
     }
 

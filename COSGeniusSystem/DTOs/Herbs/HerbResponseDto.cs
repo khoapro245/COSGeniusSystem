@@ -15,4 +15,5 @@ public class HerbResponseDto
     // [hieppm] End
     public decimal AvailableStock { get; set; }
     public bool IsActive { get; set; }
+    public bool HasUnitTransactions { get; set; }
 }

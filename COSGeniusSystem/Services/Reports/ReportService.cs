@@ -144,12 +144,13 @@ public class ReportService : IReportService
                 var herbName = herb?.CommonName ?? "Dược liệu";
                 var unit = herb?.Unit ?? "g";
                 var qty = d.Quantity;
+                var qtyGrams = string.Equals(unit, "kg", StringComparison.OrdinalIgnoreCase) ? qty * 1000m : qty;
                 var unitPrice = d.UnitPrice;
                 var lineTotal = d.LineTotal ?? (qty * unitPrice);
 
-                receiptQty += qty;
-                overallTotalQty += qty;
-                supSummary.TotalQuantityGrams += qty;
+                receiptQty += qtyGrams;
+                overallTotalQty += qtyGrams;
+                supSummary.TotalQuantityGrams += qtyGrams;
 
                 if (!supSummary.SuppliedHerbNames.Contains(herbName))
                 {
@@ -238,8 +239,9 @@ public class ReportService : IReportService
             .Where(b => b.UnitCost > 0)
             .OrderByDescending(b => b.ImportDate)
             .GroupBy(b => b.HerbId)
-            .Select(g => new { HerbId = g.Key, UnitCost = g.First().UnitCost })
-            .ToDictionaryAsync(x => x.HerbId, x => x.UnitCost, ct);
+            .Select(g => new { HerbId = g.Key, UnitCost = g.First().UnitCost, Unit = g.First().Herb.Unit })
+            .ToDictionaryAsync(x => x.HerbId,
+                x => string.Equals(x.Unit, "kg", StringComparison.OrdinalIgnoreCase) ? x.UnitCost / 1000m : x.UnitCost, ct);
 
         // 2. Tải danh sách đơn thuốc (kèm chi tiết các vị thuốc, phiếu xuất kho, hóa đơn liên kết)
         var rxQuery = _context.HerbalPrescriptions
@@ -355,7 +357,9 @@ public class ReportService : IReportService
                 var dispenseDetail = rx.MedicineDispense?.DispenseDetails?.FirstOrDefault(dd => dd.HerbId == herbId);
                 if (dispenseDetail?.Batch != null && dispenseDetail.Batch.UnitCost > 0)
                 {
-                    costPricePerGram = dispenseDetail.Batch.UnitCost;
+                    costPricePerGram = string.Equals(unit, "kg", StringComparison.OrdinalIgnoreCase)
+                        ? dispenseDetail.Batch.UnitCost / 1000m
+                        : dispenseDetail.Batch.UnitCost;
                 }
                 else if (latestBatchCosts.TryGetValue(herbId, out var bCost))
                 {
@@ -387,7 +391,9 @@ public class ReportService : IReportService
                     HerbCode = herbCode,
                     HerbName = herbName,
                     DosagePerDose = dosagePerDose,
-                    TotalQuantity = totalLineQty,
+                    TotalQuantity = string.Equals(unit, "kg", StringComparison.OrdinalIgnoreCase)
+                        ? totalLineQty / 1000m
+                        : totalLineQty,
                     Unit = unit,
                     SellingPrice = sellingPricePerGram,
                     CostPrice = costPricePerGram,
@@ -415,7 +421,9 @@ public class ReportService : IReportService
                     herbExportMap[herbId] = herbSummary;
                 }
 
-                herbSummary.TotalQuantitySold += totalLineQty;
+                herbSummary.TotalQuantitySold += string.Equals(unit, "kg", StringComparison.OrdinalIgnoreCase)
+                    ? totalLineQty / 1000m
+                    : totalLineQty;
                 herbSummary.TotalRevenue += lineRevenue;
                 herbSummary.TotalCost += lineCost;
                 herbSummary.ActualProfit += lineProfit;

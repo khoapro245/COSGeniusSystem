@@ -603,7 +603,7 @@ public class GoodsReceiptService : IGoodsReceiptService
             HerbId = d.Batch?.HerbId ?? 0,
             HerbCode = d.Batch?.Herb?.HerbCode ?? $"VT{d.Batch?.HerbId:D5}",
             HerbName = d.Batch?.Herb?.CommonName ?? "Vị thuốc",
-            Unit = string.IsNullOrWhiteSpace(d.Batch?.Herb?.Unit) ? "g" : d.Batch.Herb.Unit,
+            Unit = d.Batch?.Herb?.Unit ?? string.Empty,
             SupplierBatchCode = !string.IsNullOrWhiteSpace(d.Batch?.SupplierBatchCode) ? d.Batch.SupplierBatchCode : d.Batch?.BatchNumber,
             ExpiryDate = d.Batch?.ExpiryDate ?? DateOnly.FromDateTime(DateTime.Today.AddYears(1)),
             Quantity = d.Quantity,
@@ -681,7 +681,13 @@ public class GoodsReceiptService : IGoodsReceiptService
             .AsNoTracking()
             .Where(b => b.WarehouseId == warehouseId && b.StorageLocationId != null && b.CurrentQuantity > 0)
             .GroupBy(b => b.StorageLocationId!.Value)
-            .Select(g => new { LocationId = g.Key, Used = g.Sum(b => b.CurrentQuantity) })
+            .Select(g => new
+            {
+                LocationId = g.Key,
+                Used = g.Sum(b => b.Herb.Unit.ToLower() == "kg"
+                    ? b.CurrentQuantity * 1000m
+                    : b.CurrentQuantity)
+            })
             .ToDictionaryAsync(x => x.LocationId, x => x.Used, ct);
 
         var result = new List<StorageLocationSuggestionDto>();

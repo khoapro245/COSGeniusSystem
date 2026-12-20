@@ -36,7 +36,8 @@ public class SupplierReturnService : ISupplierReturnService
             .OrderByDescending(r => r.ReturnId)
             .ToListAsync(ct);
 
-        return list.Select(MapToDto).ToList();
+        var unitMap = await GetReturnDetailUnitMapAsync(list, ct);
+        return list.Select(r => MapToDto(r, unitMap)).ToList();
     }
 
     public async Task<SupplierReturnDto?> GetSupplierReturnByIdOrCodeAsync(string idOrCode, CancellationToken ct = default)
@@ -46,7 +47,9 @@ public class SupplierReturnService : ISupplierReturnService
             .Include(r => r.SupplierReturnDetails)
             .FirstOrDefaultAsync(r => (isNumeric && r.ReturnId == id) || r.ReturnCode == idOrCode, ct);
 
-        return item == null ? null : MapToDto(item);
+        if (item == null) return null;
+        var unitMap = await GetReturnDetailUnitMapAsync(new[] { item }, ct);
+        return MapToDto(item, unitMap);
     }
 
     public async Task<SupplierReturnDto> CreateSupplierReturnAsync(int userId, CreateSupplierReturnRequest request, CancellationToken ct = default)
@@ -79,7 +82,6 @@ public class SupplierReturnService : ISupplierReturnService
         }
         string returnCode = request.ReturnCode?.Trim() ?? $"PT{maxNum + 1:D5}";
 
-        decimal totalQty = request.Items.Sum(i => i.ReturnQuantity);
         decimal totalVal = request.Items.Sum(i => i.ReturnQuantity * i.UnitPrice);
 
         int warehouseId = await ResolveWarehouseIdAsync(request.WarehouseId, ct);
@@ -97,7 +99,7 @@ public class SupplierReturnService : ISupplierReturnService
             CreatedBy = createdBy,
             CreatedByName = request.CreatedByName ?? "Trần Văn Bình (Thủ kho)",
             CreatedDate = DateTime.Now,
-            TotalReturnQuantity = totalQty,
+            TotalReturnQuantity = 0m,
             TotalReturnValue = totalVal,
             ReasonCategory = matchedCategory,
             ReasonNote = request.ReasonNote ?? matchedCategory,
@@ -184,6 +186,17 @@ public class SupplierReturnService : ISupplierReturnService
             });
         }
 
+        var returnBatchIds = newReturn.SupplierReturnDetails.Where(d => d.BatchId.HasValue).Select(d => d.BatchId!.Value).Distinct().ToArray();
+        var returnHerbIds = newReturn.SupplierReturnDetails.Where(d => d.HerbId.HasValue).Select(d => d.HerbId!.Value).Distinct().ToArray();
+        var returnBatchUnits = await _context.Batches.AsNoTracking().Where(b => returnBatchIds.Contains(b.BatchId))
+            .Select(b => new { b.BatchId, b.Herb.Unit }).ToDictionaryAsync(x => x.BatchId, x => x.Unit, ct);
+        var returnHerbUnits = await _context.Herbs.AsNoTracking().Where(h => returnHerbIds.Contains(h.HerbId))
+            .Select(h => new { h.HerbId, h.Unit }).ToDictionaryAsync(x => x.HerbId, x => x.Unit, ct);
+        newReturn.TotalReturnQuantity = newReturn.SupplierReturnDetails.Sum(d => ToGrams(
+            d.ReturnQuantity,
+            d.BatchId.HasValue && returnBatchUnits.TryGetValue(d.BatchId.Value, out var batchUnit) ? batchUnit :
+            d.HerbId.HasValue && returnHerbUnits.TryGetValue(d.HerbId.Value, out var herbUnit) ? herbUnit : "g"));
+
         _context.SupplierReturns.Add(newReturn);
         await _context.SaveChangesAsync(ct);
 
@@ -212,7 +225,7 @@ public class SupplierReturnService : ISupplierReturnService
         item.UpdatedAt = DateTime.Now;
 
         await _context.SaveChangesAsync(ct);
-        return MapToDto(item);
+        return (await GetSupplierReturnByIdOrCodeAsync(item.ReturnCode, ct))!;
     }
 
     public async Task<SupplierReturnDto> RejectSupplierReturnAsync(int userId, string idOrCode, RejectSupplierReturnRequest request, CancellationToken ct = default)
@@ -232,7 +245,7 @@ public class SupplierReturnService : ISupplierReturnService
         item.UpdatedAt = DateTime.Now;
 
         await _context.SaveChangesAsync(ct);
-        return MapToDto(item);
+        return (await GetSupplierReturnByIdOrCodeAsync(item.ReturnCode, ct))!;
     }
 
     public async Task<SupplierReturnDto> HandoverSupplierReturnAsync(int userId, string idOrCode, HandoverSupplierReturnRequest request, CancellationToken ct = default)
@@ -323,7 +336,7 @@ public class SupplierReturnService : ISupplierReturnService
         await _context.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
 
-        return MapToDto(item);
+        return (await GetSupplierReturnByIdOrCodeAsync(item.ReturnCode, ct))!;
     }
 
     private async Task<int> ResolveWarehouseIdAsync(int requestedWarehouseId, CancellationToken ct)
@@ -382,7 +395,22 @@ public class SupplierReturnService : ISupplierReturnService
             .FirstOrDefaultAsync(ct);
     }
 
-    private static SupplierReturnDto MapToDto(SupplierReturn r)
+    private async Task<Dictionary<int, string>> GetReturnDetailUnitMapAsync(IEnumerable<SupplierReturn> returns, CancellationToken ct)
+    {
+        var batchIds = returns.SelectMany(r => r.SupplierReturnDetails).Where(d => d.BatchId.HasValue)
+            .Select(d => d.BatchId!.Value).Distinct().ToArray();
+        var herbIds = returns.SelectMany(r => r.SupplierReturnDetails).Where(d => d.HerbId.HasValue)
+            .Select(d => d.HerbId!.Value).Distinct().ToArray();
+        var byBatch = await _context.Batches.AsNoTracking().Where(b => batchIds.Contains(b.BatchId))
+            .Select(b => new { b.BatchId, b.Herb.Unit }).ToDictionaryAsync(x => x.BatchId, x => x.Unit, ct);
+        var byHerb = await _context.Herbs.AsNoTracking().Where(h => herbIds.Contains(h.HerbId))
+            .Select(h => new { h.HerbId, h.Unit }).ToDictionaryAsync(x => x.HerbId, x => x.Unit, ct);
+        return returns.SelectMany(r => r.SupplierReturnDetails).ToDictionary(d => d.ReturnDetailId, d =>
+            d.BatchId.HasValue && byBatch.TryGetValue(d.BatchId.Value, out var batchUnit) ? batchUnit :
+            d.HerbId.HasValue && byHerb.TryGetValue(d.HerbId.Value, out var herbUnit) ? herbUnit : "g");
+    }
+
+    private static SupplierReturnDto MapToDto(SupplierReturn r, IReadOnlyDictionary<int, string> unitMap)
     {
         return new SupplierReturnDto
         {
@@ -396,7 +424,8 @@ public class SupplierReturnService : ISupplierReturnService
             CreatedBy = r.CreatedBy,
             CreatedByName = r.CreatedByName,
             CreatedDate = r.CreatedDate.ToString("dd/MM/yyyy"),
-            TotalReturnQuantity = r.TotalReturnQuantity,
+            TotalReturnQuantity = r.SupplierReturnDetails.Sum(d => ToGrams(
+                d.ReturnQuantity, unitMap.GetValueOrDefault(d.ReturnDetailId, "g"))),
             TotalReturnValue = r.TotalReturnValue,
             ReasonCategory = r.ReasonCategory,
             ReasonNote = r.ReasonNote,
@@ -420,6 +449,7 @@ public class SupplierReturnService : ISupplierReturnService
                 HerbId = d.HerbId,
                 HerbCode = d.HerbCode,
                 HerbName = d.HerbName,
+                Unit = unitMap.GetValueOrDefault(d.ReturnDetailId, "g"),
                 SupplierBatchCode = d.SupplierBatchCode,
                 ExpiryDate = d.ExpiryDate?.ToString("dd/MM/yyyy"),
                 AvailableQuantity = d.AvailableQuantity,
@@ -431,5 +461,8 @@ public class SupplierReturnService : ISupplierReturnService
             }).ToList()
         };
     }
+
+    private static decimal ToGrams(decimal quantity, string unit) =>
+        string.Equals(unit, "kg", StringComparison.OrdinalIgnoreCase) ? quantity * 1000m : quantity;
 }
 

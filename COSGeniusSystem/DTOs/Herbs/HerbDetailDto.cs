@@ -21,4 +21,5 @@ public class HerbDetailDto
     public decimal AvailableStock { get; set; }
     public decimal MinThreshold { get; set; }
     public bool IsActive { get; set; }
+    public bool HasUnitTransactions { get; set; }
 }
