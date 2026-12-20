@@ -357,7 +357,9 @@ public class PurchaseOrderService : IPurchaseOrderService
                 HerbId = d.HerbId,
                 HerbCode = d.Herb?.HerbCode ?? $"VT{d.HerbId:D5}",
                 HerbName = d.Herb?.CommonName ?? "Vị thuốc",
-                Unit = string.IsNullOrWhiteSpace(d.Herb?.Unit) ? "g" : d.Herb.Unit,
+                // Do not invent a unit for stored PO quantities/prices. The
+                // client must block conversion and receipt when this is absent.
+                Unit = d.Herb?.Unit ?? string.Empty,
                 OrderQuantity = d.OrderQuantity,
                 ReceivedQuantity = receivedForHerb,
                 RemainingQuantity = remaining,
