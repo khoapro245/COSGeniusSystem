@@ -258,15 +258,26 @@ public sealed class ExaminationRegistrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task CreateAsync_MissingOrUnderThreeDateOfBirth_RejectsWithoutQueueOrRegistration(bool missingBirthDate)
+    public async Task CreateAsync_MissingOrNewbornDateOfBirth_IsAccepted(bool missingBirthDate)
     {
         using var s = await Scope.CreateAsync();
         var patient = await s.Db.Patients.SingleAsync();
-        patient.DateOfBirth = missingBirthDate ? null : s.BusinessDate.AddYears(-3).AddDays(1);
+        patient.DateOfBirth = missingBirthDate ? null : s.BusinessDate;
         await s.Db.SaveChangesAsync();
 
-        await Assert.ThrowsAsync<BadRequestException>(() => s.Service.CreateAsync(ReceptionActor(), s.CreateRequest(), default));
+        var result = await s.Service.CreateAsync(ReceptionActor(), s.CreateRequest(), default);
+        Assert.True(result.RegistrationId > 0);
+        Assert.Single(await s.Db.ExaminationRegistrations.ToListAsync());
+    }
 
+    [Fact]
+    public async Task CreateAsync_DateBeforeBirthDate_IsRejectedWithoutQueueOrRegistration()
+    {
+        using var s = await Scope.CreateAsync();
+        var patient = await s.Db.Patients.SingleAsync();
+        patient.DateOfBirth = s.BusinessDate.AddDays(1);
+        await s.Db.SaveChangesAsync();
+        await Assert.ThrowsAsync<BadRequestException>(() => s.Service.CreateAsync(ReceptionActor(), s.CreateRequest(), default));
         Assert.Empty(await s.Db.ExaminationRegistrations.ToListAsync());
         Assert.Empty(await s.Db.ExaminationQueueCounters.ToListAsync());
     }

@@ -87,6 +87,16 @@ public class PatientServiceTests
     }
 
     [Fact]
+    public async Task CreateAsync_BirthDateToday_IsAccepted()
+    {
+        using var db = NewDb();
+        var request = CreateRequest();
+        request.DateOfBirth = Today;
+        await new PatientService(db).CreateAsync(request, default);
+        Assert.Equal(Today, (await db.Patients.SingleAsync()).DateOfBirth);
+    }
+
+    [Fact]
     [Trait("Module", "Patient")]
     [Trait("Method", "CreateAsync")]
     [Trait("TestCaseId", "UTC-PAT-MAIN-004")]
