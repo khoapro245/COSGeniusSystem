@@ -64,7 +64,7 @@ public sealed partial class ExaminationService(ApplicationDbContext db, IPatient
 
     private async Task AccessAsync(ClaimsPrincipal actor, ExaminationRegistration registration, bool clinical, CancellationToken ct)
     {
-        if (!clinical && actor.IsInRole(RoleConstants.ReceptionStaff)) return;
+        if (!clinical && (actor.IsInRole(RoleConstants.ReceptionStaff) || actor.IsInRole(RoleConstants.Doctor))) return;
         if (registration.DoctorId != await DoctorIdAsync(actor, ct))
             throw new ForbiddenException("This examination is assigned to another doctor.");
     }
@@ -249,7 +249,7 @@ public sealed partial class ExaminationService(ApplicationDbContext db, IPatient
         Validate(query);
         if (query.FromDate > query.ToDate) throw new BadRequestException("The start date must be on or before the end date.");
         var q = db.ExaminationRegistrations.AsNoTracking();
-        if (mine || !actor.IsInRole(RoleConstants.ReceptionStaff))
+        if (mine || (!actor.IsInRole(RoleConstants.ReceptionStaff) && !query.PatientId.HasValue))
         {
             var doctorId = await DoctorIdAsync(actor, ct);
             q = q.Where(r => r.DoctorId == doctorId);

@@ -287,16 +287,34 @@ public sealed partial class TreatmentWorkflowService(ApplicationDbContext db, IP
             .Skip((query.PageNumber - 1) * query.PageSize).Take(query.PageSize).Select(SessionProjection(DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7)))).ToListAsync(ct);
         return new(items, query.PageNumber, query.PageSize, count);
     }
-    public async Task<SessionOverview> SessionAsync(ClaimsPrincipal actor, int id, CancellationToken ct)
+    public Task<SessionOverview> SessionAsync(ClaimsPrincipal actor, int id, CancellationToken ct) =>
+        BuildSessionOverviewAsync(actor, id, readOnlyHistory: false, ct);
+
+    public Task<SessionOverview> SessionHistoryAsync(ClaimsPrincipal actor, int id, CancellationToken ct) =>
+        BuildSessionOverviewAsync(actor, id, readOnlyHistory: true, ct);
+
+    private async Task<SessionOverview> BuildSessionOverviewAsync(ClaimsPrincipal actor, int id, bool readOnlyHistory, CancellationToken ct)
     {
         await AppointmentExpiry.RefreshAsync(db, ct);
         var session = await db.TreatmentSessions.AsNoTracking().Where(s => s.SessionId == id).Select(SessionProjection(DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7)))).SingleOrDefaultAsync(ct)
             ?? throw new NotFoundException("Treatment session was not found.");
-        if (actor.IsInRole(RoleConstants.Doctor) && session.AssignedDoctorId != await DoctorAsync(actor, ct) && session.PerformedBy != await DoctorAsync(actor, ct))
+        if (readOnlyHistory)
+        {
+            _ = UserId(actor);
+            if (!actor.IsInRole(RoleConstants.ReceptionStaff) && !actor.IsInRole(RoleConstants.Doctor))
+                throw new ForbiddenException();
+        }
+        else if (actor.IsInRole(RoleConstants.Doctor) && session.AssignedDoctorId != await DoctorAsync(actor, ct) && session.PerformedBy != await DoctorAsync(actor, ct))
+        {
             throw new ForbiddenException();
+        }
         var plan = await PlanAsync(actor, session.PlanId, ct);
         var usage = await db.UsageHistories.AsNoTracking().Where(u => u.SessionId == id).OrderBy(u => u.UsageId)
             .Select(u => new UsageResponse(u.PlanDetailId, u.PlanDetail.ServiceNameSnapshot, u.Quantity, u.PerformedBy, u.ExecutionTime, u.ResultNote)).ToListAsync(ct);
+        if (readOnlyHistory)
+        {
+            return new(session, plan, usage, false, false, false);
+        }
         var assigned = actor.IsInRole(RoleConstants.Doctor) && session.AssignedDoctorId == await DoctorAsync(actor, ct);
         return new(session, plan, usage, assigned && session.Status == "REQUESTED" && session.ScheduledDate == DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7))
             && (plan.Plan.Status is "CONFIRMED" or "IN_PROGRESS") && plan.RemainingSessions > 0

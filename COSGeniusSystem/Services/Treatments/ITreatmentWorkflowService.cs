@@ -15,6 +15,7 @@ public interface ITreatmentWorkflowService
     Task<PlanOverview> CancelPlanAsync(ClaimsPrincipal actor, int id, CancelTreatment request, CancellationToken ct);
     Task<PagedResult<SessionSummary>> SessionsAsync(ClaimsPrincipal actor, SessionQuery query, bool mine, CancellationToken ct);
     Task<SessionOverview> SessionAsync(ClaimsPrincipal actor, int id, CancellationToken ct);
+    Task<SessionOverview> SessionHistoryAsync(ClaimsPrincipal actor, int id, CancellationToken ct);
     Task<IReadOnlyList<TreatmentWorkload>> WorkloadAsync(ClaimsPrincipal actor, TreatmentWorkloadQuery query, CancellationToken ct);
     Task<SessionOverview> RequestAsync(ClaimsPrincipal actor, int planId, RequestTreatment request, CancellationToken ct);
     Task<IReadOnlyList<SessionOverview>> RequestBatchAsync(ClaimsPrincipal actor, CreateTreatmentAdmission request, CancellationToken ct);

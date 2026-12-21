@@ -34,6 +34,10 @@ public sealed class TreatmentSessionsController(ITreatmentWorkflowService servic
     public async Task<ActionResult<ApiResponseModel<SessionOverview>>> Get(int id, CancellationToken ct) =>
         SuccessResponse(SystemMessages.TreatmentsRetrieved, await service.SessionAsync(User, id, ct));
 
+    [HttpGet("{id:int:min(1)}/history")]
+    public async Task<ActionResult<ApiResponseModel<SessionOverview>>> History(int id, CancellationToken ct) =>
+        SuccessResponse(SystemMessages.TreatmentsRetrieved, await service.SessionHistoryAsync(User, id, ct));
+
     [HttpPost("{id:int:min(1)}/start")]
     [Authorize(Roles = RoleConstants.Doctor)]
     public async Task<ActionResult<ApiResponseModel<SessionOverview>>> Start(int id, VersionRequest request, CancellationToken ct) =>
