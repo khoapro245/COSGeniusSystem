@@ -9,6 +9,11 @@ namespace COSGeniusSystem.Services;
 
 public sealed partial class ExaminationService
 {
+    private static decimal PricePerGram(Herb? herb) =>
+        herb is null ? 0m : herb.Unit.Trim().Equals("kg", StringComparison.OrdinalIgnoreCase)
+            ? herb.StandardPrice / 1000m
+            : herb.StandardPrice;
+
     public async Task<PagedResult<FormulaResponse>> FormulasAsync(PageQuery query, CancellationToken ct)
     {
         Validate(query);
@@ -38,7 +43,7 @@ public sealed partial class ExaminationService
                     d.RoleInFormula,
                     d.Note,
                     d.Herb.IsActive,
-                    d.Herb.StandardPrice,
+                    PricePerGram(d.Herb),
                     stockMap.GetValueOrDefault(d.HerbId)?.AvailableStock ?? 0m
                 )).ToList()
         )).ToList();
@@ -234,7 +239,7 @@ public sealed partial class ExaminationService
                     d.DosagePerDose * p.TotalDoses,
                     d.RoleInFormula,
                     d.Note,
-                    d.Herb?.StandardPrice ?? 0m,
+                    PricePerGram(d.Herb),
                     stockMap.GetValueOrDefault(d.HerbId)?.AvailableStock ?? 0m
                 )).ToList()
         )).ToList();
@@ -263,7 +268,7 @@ public sealed partial class ExaminationService
                     d.DosagePerDose * p.TotalDoses,
                     d.RoleInFormula,
                     d.Note,
-                    d.Herb?.StandardPrice ?? 0m,
+                    PricePerGram(d.Herb),
                     stockMap.GetValueOrDefault(d.HerbId)?.AvailableStock ?? 0m
                 )).ToList()
         );
