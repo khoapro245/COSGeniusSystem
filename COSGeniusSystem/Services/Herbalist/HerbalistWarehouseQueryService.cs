@@ -47,7 +47,8 @@ public sealed class HerbalistWarehouseQueryService(ApplicationDbContext db) : IH
             where d.RequestId == id
             select new { d.Id, d.PrescriptionId, d.PrescriptionDetailId, d.HerbId, h.CommonName, d.RequestedQuantity, d.UnitSnapshot }).ToListAsync(ct);
         var outbounds = await db.HerbOutbounds.AsNoTracking().Where(o => o.RequestId == id)
-            .Select(o => new { o.Id, o.OutboundCode, o.IssuedAt, o.IssuedBy, o.ReceiptStatus }).ToListAsync(ct);
+            .Select(o => new { o.Id, o.OutboundCode, o.IssuedAt, o.IssuedBy,
+                issuedByName = db.Users.Where(u => u.UserId == o.IssuedBy).Select(u => u.FullName).FirstOrDefault(), o.ReceiptStatus }).ToListAsync(ct);
         var allocations = await db.HerbOutboundDetails.AsNoTracking().Where(a => a.RequestId == id)
             .Select(a => new { a.Id, a.OutboundId, a.HerbId, a.BatchId, a.Batch.BatchNumber, a.Batch.ExpiryDate, a.QuantityGrams, a.ReceivedQuantity, a.StorageLocationId, a.LocationSnapshot }).ToListAsync(ct);
         var demandLinks = await db.Set<HerbOutboundDemand>().AsNoTracking().Where(x => x.OutboundDetail.RequestId == id)
@@ -55,7 +56,7 @@ public sealed class HerbalistWarehouseQueryService(ApplicationDbContext db) : IH
         var discrepancies = await db.HerbReceiptDiscrepancies.AsNoTracking()
             .Where(x => db.HerbOutbounds.Any(o => o.Id == x.OutboundId && o.RequestId == id))
             .Select(x => new { x.Id, x.ReportCode, x.OutboundId, x.Content, x.Status, x.Resolution,
-                x.ReportedBy, x.ReportedAt, x.ResolvedBy, x.ResolvedAt,
+                x.ReportedBy, reportedByName = db.Users.Where(u => u.UserId == x.ReportedBy).Select(u => u.FullName).FirstOrDefault(), x.ReportedAt, x.ResolvedBy, x.ResolvedAt,
                 details = x.Details.Select(d => new { d.Id, d.OutboundDetailId, d.ExpectedQuantity, d.ReceivedQuantity, d.DifferenceQuantity, d.Reason }).ToList() }).ToListAsync(ct);
         return new HerbalistWarehouseResult(WarehouseMutationOutcome.Success, "Thành công.", new { discrepancies, r.Id, r.RequisitionCode, r.WarehouseId, warehouse, r.CreatedBy, createdByName, r.CreatedAt, r.Status, r.Note, r.RejectionReason, r.ClosedBy, r.ClosedAt, rowVersion = Convert.ToBase64String(r.RowVersion), requirements, outbounds, allocations, demandLinks });
     }
